@@ -33,6 +33,34 @@ HEADINGS = {
     "terms": "terms",
     "benefits": "benefits",
 }
+# Headings that END a "Nice to Have" block. An unrecognised heading keeps the section before it, so
+# "Your Profile" after "Nice to Have" put a 5-8 year minimum under preferred (job 11130) and
+# "What we offer" put perk lines there too. Used only while the section is preferred, so no other
+# job's sections change (added 2026-12-02).
+LEAVES_PREFERRED = {
+    "your profile": "requirements",
+    "your skills": "requirements",
+    "your background": "requirements",
+    "your qualifications": "requirements",
+    "your experience": "requirements",
+    "what you bring": "requirements",
+    "what you'll bring": "requirements",
+    "what you’ll bring": "requirements",
+    "what you will bring": "requirements",
+    "what we're looking for": "requirements",
+    "what we’re looking for": "requirements",
+    "what we are looking for": "requirements",
+    "who you are": "requirements",
+    "about you": "requirements",
+    "skills and experience": "requirements",
+    "skills & experience": "requirements",
+    "what we offer": "benefits",
+    "what we offer you": "benefits",
+    "what we offer colleagues": "benefits",
+    "perks": "benefits",
+    "perks and benefits": "benefits",
+    "perks & benefits": "benefits",
+}
 BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 TECH_ALIASES = {
     *[alias for aliases in SKILL_ALIASES.values() for alias in aliases],
@@ -234,6 +262,11 @@ def _heading(text: str) -> str | None:
     return HEADINGS.get(clean)
 
 
+def _leaves_preferred(text: str) -> str | None:
+    clean = re.sub(r"^[#*\s]+|[#:*\s]+$", "", text).casefold()
+    return LEAVES_PREFERRED.get(clean)
+
+
 def extract_requirements(description: str) -> list[RequirementItem]:
     """Preserve every nonempty logical source item and its exact substring offsets."""
     lines = description.splitlines(keepends=True)
@@ -273,6 +306,8 @@ def extract_requirements(description: str) -> list[RequirementItem]:
         first, last = group[0], group[-1]
         raw = description[first[1] : last[2]].rstrip("\r\n")
         heading = _heading(raw.strip())
+        if heading is None and current_section == "preferred":
+            heading = _leaves_preferred(raw.strip())
         if heading:
             current_section = heading
         output.append(

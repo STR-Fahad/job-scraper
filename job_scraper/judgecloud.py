@@ -156,8 +156,12 @@ def export_batch(
     judgments_dir=Path("work/judgments"),
     attempts=40,
     wait=15,
+    job_ids=(),
 ) -> dict:
-    """Export the next `count` unjudged jobs (plan order) into `repo`; returns what was written."""
+    """Export the next `count` unjudged jobs (plan order) into `repo`; returns what was written.
+
+    `job_ids` are exported first, even when already exported or judged (a re-judge): their old
+    `verdicts/N.json` and `N.skipped.txt` are removed so a cloud judge sees them as unjudged."""
     repo = Path(repo)
     for attempt in range(attempts):
         try:
@@ -178,7 +182,15 @@ def export_batch(
         already = {int(p.name.split(".")[0]) for p in (repo / "jobs").glob("*.job.json")}
         profile = judge.profile_data(store)
         _write(repo / "profile.json", profile)
-        picked = [item["job_id"] for item in plan["jobs"] if item["job_id"] not in already][:count]
+        explicit = list(dict.fromkeys(int(j) for j in job_ids))
+        picked = (
+            explicit
+            + [
+                item["job_id"]
+                for item in plan["jobs"]
+                if item["job_id"] not in already and item["job_id"] not in explicit
+            ][:count]
+        )
         size = -(-len(picked) // max(1, chunks)) if picked else 0
         existing = len(list((repo / "chunks").glob(f"chunk-{stamp}-*.txt")))
         for position, job_id in enumerate(picked):
@@ -199,6 +211,9 @@ def export_batch(
                 continue
             exported.append(job_id)
             assignment.setdefault(name, []).append(job_id)
+            if job_id in explicit:
+                for old in (f"{job_id}.json", f"{job_id}.skipped.txt"):
+                    (repo / "verdicts" / old).unlink(missing_ok=True)
     chunk_files = []
     for name, ids in assignment.items():
         path = repo / "chunks" / f"{name}.txt"
@@ -251,8 +266,14 @@ def check_main(argv=None) -> int:
     return 1 if failed else 0
 
 
-def import_verdicts(database, config, repo, *, apply=False, attempts=40, wait=15) -> dict:
-    """Validate (and with `apply` save) every pushed verdict that is not already saved."""
+def import_verdicts(
+    database, config, repo, *, apply=False, attempts=40, wait=15, replace=()
+) -> dict:
+    """Validate (and with `apply` save) every pushed verdict that is not already saved.
+
+    `replace` lists job ids whose saved verdict a re-judge supersedes: they skip the "already
+    saved" check and are saved as a new revision (the old row stays)."""
+    replace = {int(j) for j in replace}
     repo = Path(repo)
     for attempt in range(attempts):
         try:
@@ -277,17 +298,21 @@ def import_verdicts(database, config, repo, *, apply=False, attempts=40, wait=15
             except JudgmentError as exc:
                 report["rejected"][job_id] = exc.reasons[0][:100]
                 continue
-            have = store.db.execute(
-                "SELECT 1 FROM ai_assessments WHERE job_id=? AND job_fingerprint=? AND "
-                "profile_hash=? AND rule_hash=? AND model LIKE ? LIMIT 1",
-                (
-                    job_id,
-                    ctx["fingerprint"],
-                    ctx["approved"]["profile_hash"],
-                    rules,
-                    judge.MODEL_PREFIX + "%",
-                ),
-            ).fetchone()
+            have = (
+                None
+                if job_id in replace
+                else store.db.execute(
+                    "SELECT 1 FROM ai_assessments WHERE job_id=? AND job_fingerprint=? AND "
+                    "profile_hash=? AND rule_hash=? AND model LIKE ? LIMIT 1",
+                    (
+                        job_id,
+                        ctx["fingerprint"],
+                        ctx["approved"]["profile_hash"],
+                        rules,
+                        judge.MODEL_PREFIX + "%",
+                    ),
+                ).fetchone()
+            )
             if have:
                 report["skipped"].append(job_id)
                 continue

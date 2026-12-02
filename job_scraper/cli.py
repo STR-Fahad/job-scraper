@@ -249,11 +249,19 @@ def main(argv=None):
         "--chunks", type=positive_int, default=2, help="One chunk per cloud judge"
     )
     cloud_out.add_argument("--judgments-dir", type=Path, default=Path("work/judgments"))
+    cloud_out.add_argument(
+        "--jobs", default="", help="Comma-separated job ids to (re-)export first, even if judged"
+    )
     cloud_in = sub.add_parser(
         "judging-import", help="Validate (and with --apply save) verdicts pushed by cloud judges"
     )
     cloud_in.add_argument("--repo", type=Path, required=True)
     cloud_in.add_argument("--apply", action="store_true")
+    cloud_in.add_argument(
+        "--replace",
+        default="",
+        help="Comma-separated job ids whose saved verdict a re-judge replaces",
+    )
     link_in = sub.add_parser(
         "link-import",
         help="Record link-check results from a cloud runner (dry run unless --apply)",
@@ -343,12 +351,17 @@ def main(argv=None):
                 count=args.count,
                 chunks=args.chunks,
                 judgments_dir=args.judgments_dir,
+                job_ids=[int(x) for x in args.jobs.split(",") if x.strip()],
             )
             print(json.dumps(result, indent=2, default=str))
             return 0
         if args.command == "judging-import":
             report = import_verdicts(
-                settings.database, settings.matching, args.repo, apply=args.apply
+                settings.database,
+                settings.matching,
+                args.repo,
+                apply=args.apply,
+                replace=[int(x) for x in args.replace.split(",") if x.strip()],
             )
             print(render_cloud_import(report))
             return 0

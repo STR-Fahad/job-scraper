@@ -133,3 +133,36 @@ def test_the_bundled_checker_runs_on_its_own_from_the_repo_folder(tmp_path):
         check=False,
     )
     assert str(repo / "tool") in where.stdout  # it used the bundled copy, not the project
+
+
+def test_a_rejudge_export_names_jobs_and_clears_their_old_verdict_files(tmp_path):
+    database, ids, repo, judgments = _setup(tmp_path)
+    judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)
+    one, two = ids["one"], ids["two"]
+    (repo / "verdicts").mkdir()
+    (repo / "verdicts" / f"{one}.json").write_text("{}", encoding="utf-8")
+    (repo / "verdicts" / f"{two}.skipped.txt").write_text("why", encoding="utf-8")
+    again = judgecloud.export_batch(
+        database, CONFIG, repo, count=0, chunks=1, judgments_dir=judgments, job_ids=[one, two]
+    )
+    assert sorted(again["exported"]) == sorted([one, two])
+    assert not (repo / "verdicts" / f"{one}.json").exists()
+    assert not (repo / "verdicts" / f"{two}.skipped.txt").exists()
+
+
+def test_import_replace_saves_a_new_revision_only_for_the_named_jobs(tmp_path):
+    database, ids, repo, judgments = _setup(tmp_path)
+    judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)
+    job_id = ids["one"]
+    (repo / "verdicts").mkdir()
+    verdict = _verdict(_full_packet(repo, job_id))
+    verdict["job_id"] = job_id
+    (repo / "verdicts" / f"{job_id}.json").write_text(json.dumps(verdict), encoding="utf-8")
+    judgecloud.import_verdicts(database, CONFIG, repo, apply=True)
+    plain = judgecloud.import_verdicts(database, CONFIG, repo, apply=True)
+    assert plain["accepted"] == [] and plain["skipped"] == [job_id]
+    redo = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, replace=[job_id])
+    assert redo["accepted"] == [job_id]
+    with closing(sqlite3.connect(database)) as db:
+        models = [r[0] for r in db.execute("SELECT model FROM ai_assessments ORDER BY id")]
+    assert len(models) == 2 and models[1].endswith("-2")  # the old row stays

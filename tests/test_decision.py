@@ -216,9 +216,14 @@ def test_good_enough_needs_share_no_unmet_no_open_location_and_a_viable_score():
         decide(_unverified_row(_verdicts("met", "met")))["reason_code"] != "good_enough_fit"
     )  # too few items
     assert (
-        decide(_unverified_row(_verdicts("met", "partial", "unclear", "unclear")))["status"]
-        == "UNVERIFIED"  # 50%: neither good enough nor poor fit
+        decide(_unverified_row(_verdicts("met", "partial", "unclear", "unclear", "unclear")))[
+            "status"
+        ]
+        == "UNVERIFIED"  # 40%: neither good enough (50%) nor poor fit (25%)
     )
+    exactly_half = decide(_unverified_row(_verdicts("met", "partial", "unclear", "unclear")))
+    assert (exactly_half["status"], exactly_half["reason_code"]) == ("ELIGIBLE", "good_enough_fit")
+    assert "2 of 4" in exactly_half["detail"]  # GOOD_ENOUGH_SHARE is 0.5 since 2026-12-02
 
 
 def test_poor_fit_needs_enough_items_and_a_low_supported_share():
@@ -230,8 +235,10 @@ def test_poor_fit_needs_enough_items_and_a_low_supported_share():
         == "UNVERIFIED"
     )
     assert (
-        decide(_unverified_row(_verdicts("unclear", "partial", "partial", "unclear")))["status"]
-        == "UNVERIFIED"
+        decide(_unverified_row(_verdicts("unclear", "partial", "partial", "unclear", "unclear")))[
+            "status"
+        ]
+        == "UNVERIFIED"  # 40%: above the poor-fit limit, below good enough
     )
 
 

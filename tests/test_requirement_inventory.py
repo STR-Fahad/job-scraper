@@ -251,3 +251,26 @@ def test_job22_mocked_complete_assessment_saves_and_hits_cache(monkeypatch):
         again = analyze(store, config, live=True, job_id=1, client_factory=factory)
         assert again["cached"] == 1 and again["requests"] == 0
         assert method.call_count == 1
+
+
+def test_a_new_block_heading_ends_a_nice_to_have_section():
+    text = (
+        "Requirements:\n- Python\nNice to Have:\n- Docker\nYour Profile\n"
+        "- 5 years of professional experience\n"
+    )
+    sections = {x.text.strip(): x.section for x in extract_requirements(text)}
+    assert sections["- Docker"] == "preferred"
+    assert sections["Your Profile"] == "requirements"
+    assert sections["- 5 years of professional experience"] == "requirements"
+    offer = {
+        x.text.strip(): x.section
+        for x in extract_requirements("Nice to Have:\n- Docker\nWhat we offer\n- Free lunch\n")
+    }
+    assert offer["- Docker"] == "preferred"
+    assert offer["What we offer"] == "benefits"
+    assert offer["- Free lunch"] == "benefits"
+
+
+def test_those_headings_change_nothing_outside_a_nice_to_have_section():
+    text = "About us\nYour Profile\n- Python\nWhat we offer\n- Free lunch\n"
+    assert {x.section for x in extract_requirements(text)} == {"overview"}

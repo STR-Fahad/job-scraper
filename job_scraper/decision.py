@@ -62,7 +62,9 @@ DECISION_VERSION = "final-v4"
 # A required total-experience minimum this many months above the approved experience is a
 # substantial, non-negotiable gap. A judgment, not derived from data; change it here.
 EXPERIENCE_GAP_INELIGIBLE_MONTHS = 12
-GOOD_ENOUGH_SHARE = 0.6
+# Lowered from 0.6 on 2026-12-02 (user decision) so more near-fits reach the To review tab; on the
+# stored data that moves #5040, #5106 and #5122 and nothing else. Tighten as picks accumulate.
+GOOD_ENOUGH_SHARE = 0.5
 MIN_GOOD_ENOUGH_ITEMS = 3
 POOR_FIT_SHARE = 0.25
 MIN_POOR_FIT_ITEMS = 4
