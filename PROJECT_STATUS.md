@@ -2,7 +2,7 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
-## 2026-12-01 — Senior set-aside, backup prune, freshness line, status archive (uncommitted)
+## 2026-12-01 to 2026-12-02 — Cloud judging, verdict sync, senior set-aside, backup prune, parser fix (committed `b520977`, tag `cloud-judging-verdict-sync`, 2026-12-02; tests 1112 passed, Ruff clean; not yet tested: `dashboard` start with the new verdict sync, a night routine schedule)
 
 | Item | Result |
 |---|---|
