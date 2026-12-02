@@ -70,6 +70,14 @@ JUDGMENT_VERSION = "judgment-v1"
 LABELER = "claude-session"
 MODE = "session_judgment"
 MODEL_PREFIX = "claude-session"
+# Coverage failures that only mean "the posting states no scorable requirements or duties".
+UNSCORABLE = frozenset(
+    {
+        ("coverage_validation", "missing_skill_requirements"),
+        ("coverage_validation", "missing_responsibilities"),
+        ("coverage_validation", "incomplete_job_requirements"),
+    }
+)
 MAX_FILE_BYTES = 400_000
 LISTED_FIELDS = ("skills[", "technologies[", "experience_years")
 STATE_FOR_VERDICT = {
@@ -231,6 +239,66 @@ def _context(store, config: MatchingConfig, job_id: int) -> dict:
     }
 
 
+def context_from_data(job: dict, profile: dict) -> dict:
+    """The context `_context` builds, from exported files only (no database).
+
+    `job` is a `job_data` export and `profile` a `profile_data` export."""
+    content = job["content"]
+    approved = {
+        "version": profile["version"],
+        "profile_hash": profile["profile_hash"],
+        "profile": profile["profile"],
+        "experience": profile.get("experience") or {},
+    }
+    _, people = build_segments(content, approved["profile"])
+    return {
+        "candidate": job["candidate"],
+        "approved": approved,
+        "profile": CandidateProfile.model_validate(approved["profile"]),
+        "fingerprint": job["fingerprint"],
+        "content": content,
+        "people": people,
+        "by_id": {segment.id: segment for segment in people},
+        "inventory": extract_requirements(content["description"]) + location_items(content),
+        "catalog": build_skill_catalog(people),
+        "restricted": bool(job.get("restricted")),
+    }
+
+
+def job_data(store, config: MatchingConfig, job_id: int) -> dict:
+    """Everything an offline check or an outside judge needs about one job (public posting text)."""
+    ctx = _context(store, config, job_id)
+    return {
+        "job_id": job_id,
+        "fingerprint": ctx["fingerprint"],
+        "content": ctx["content"],
+        "candidate": ctx["candidate"],
+        "restricted": ctx["restricted"],
+    }
+
+
+def profile_data(store) -> dict:
+    """The approved CV profile as an exportable file (no contact details are stored in it)."""
+    approved = _approved_profile(store)
+    return {
+        "version": approved["version"],
+        "profile_hash": approved["profile_hash"],
+        "profile": approved["profile"],
+        "experience": approved["experience"],
+    }
+
+
+def check_offline(
+    job: dict, profile: dict, path: Path, config: MatchingConfig
+) -> tuple[dict, dict, Judgment]:
+    """Check a verdict file against exported job and profile files, with no database."""
+    judgment = _parse(path)
+    ctx = context_from_data(job, profile)
+    if judgment.job_id != job["job_id"]:
+        raise JudgmentError(["job_id_mismatch: the verdict is for another job"])
+    return check_with_context(ctx, config, judgment)
+
+
 def default_packet_path(job_id: int) -> Path:
     return Path("work") / "judgments" / f"job-{job_id}.packet.json"
 
@@ -239,8 +307,22 @@ def default_verdict_path(job_id: int) -> Path:
     return Path("work") / "judgments" / f"job-{job_id}.json"
 
 
-def export_packet(store, config: MatchingConfig, job_id: int, output: Path | None = None) -> dict:
-    """Write the review packet (read-only for the database) and summarize it."""
+def export_packet(
+    store,
+    config: MatchingConfig,
+    job_id: int,
+    output: Path | None = None,
+    *,
+    include_profile: bool = True,
+    verdict_to: Path | None = None,
+    then_run: str | None = None,
+) -> dict:
+    """Write the review packet (read-only for the database) and summarize it.
+
+    With `include_profile=False` the packet leaves out the CV segments and skills, which are the
+    same for every job under one approved profile. They are written once to
+    `profile-<hash>.json` next to the packet and the packet names that file, so a judge reads the
+    CV once instead of with every job. Validation never reads the packet, so verdicts are unchanged."""
     ctx = _context(store, config, job_id)
     profile, approved, content = ctx["profile"], ctx["approved"], ctx["content"]
     months = profile.experience_months
@@ -290,6 +372,36 @@ def export_packet(store, config: MatchingConfig, job_id: int, output: Path | Non
             "blocking_requirement_ids": [],
         },
     }
+    profile_section = {
+        "version": approved["version"],
+        "hash": approved["profile_hash"],
+        "approved_experience": {
+            "months": months,
+            "display": approved["experience"].get("display"),
+            "note": "Frozen approved snapshot. Do not add months from projects or education.",
+        },
+        "segments": [segment.public() for segment in ctx["people"]],
+        "skills": [skill.public() for skill in ctx["catalog"]],
+    }
+    profile_file = None
+    if not include_profile:
+        profile_file = path.parent / f"profile-{approved['profile_hash'][:12]}.json"
+        if not profile_file.exists():
+            profile_file.parent.mkdir(parents=True, exist_ok=True)
+            profile_file.write_text(
+                json.dumps(profile_section, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+        profile_section = {
+            "version": approved["version"],
+            "hash": approved["profile_hash"],
+            "approved_experience": profile_section["approved_experience"],
+            "segments_and_skills_in_file": profile_file.name,
+            "note": (
+                "The CV segments (P-... ids) and skills are the same for every job under this "
+                "hash. They are in the file of that name in the same folder as this packet. Read "
+                "it once; cite evidence ids and quotes from it."
+            ),
+        }
     packet = {
         "packet_version": JUDGMENT_VERSION,
         "untrusted_data_notice": (
@@ -315,20 +427,11 @@ def export_packet(store, config: MatchingConfig, job_id: int, output: Path | Non
             "manual_restriction_current": ctx["restricted"],
         },
         "requirements": items,
-        "profile": {
-            "version": approved["version"],
-            "hash": approved["profile_hash"],
-            "approved_experience": {
-                "months": months,
-                "display": approved["experience"].get("display"),
-                "note": "Frozen approved snapshot. Do not add months from projects or education.",
-            },
-            "segments": [segment.public() for segment in ctx["people"]],
-            "skills": [skill.public() for skill in ctx["catalog"]],
-        },
+        "profile": profile_section,
         "verdict_template": template,
-        "save_verdict_to": str(default_verdict_path(job_id)),
-        "then_run": f"python -m job_scraper match judge-import --file {default_verdict_path(job_id)}",
+        "save_verdict_to": str(verdict_to or default_verdict_path(job_id)),
+        "then_run": then_run
+        or f"python -m job_scraper match judge-import --file {default_verdict_path(job_id)}",
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(packet, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -342,6 +445,7 @@ def export_packet(store, config: MatchingConfig, job_id: int, output: Path | Non
         "profile_segments": len(ctx["people"]),
         "approved_experience_months": months,
         "verdict_file_expected": str(default_verdict_path(job_id)),
+        "profile_file": str(profile_file) if profile_file else None,
         "external_requests": 0,
     }
 
@@ -555,17 +659,28 @@ def validate(
     """Full validation without saving. Returns (context, result, judgment) or raises."""
     judgment = _parse(path)
     ctx = _context(store, config, judgment.job_id)
+    earlier = {
+        row[0]
+        for row in store.db.execute("SELECT profile_hash FROM candidate_profiles WHERE approved=1")
+    }
+    return check_with_context(ctx, config, judgment, earlier_hashes=earlier, carry_over=carry_over)
+
+
+def check_with_context(
+    ctx: dict,
+    config: MatchingConfig,
+    judgment: Judgment,
+    *,
+    earlier_hashes=frozenset(),
+    carry_over: bool = False,
+) -> tuple[dict, dict, Judgment]:
+    """Every check of a verdict against a job context (shared by the importer and the offline
+    checker). Raises `JudgmentError` listing the problems; saves nothing."""
     errors = []
     if judgment.job_fingerprint != ctx["fingerprint"]:
         errors.append("job_fingerprint_mismatch: the job changed or the file is for other text")
     if judgment.profile_hash != ctx["approved"]["profile_hash"]:
-        earlier = {
-            row[0]
-            for row in store.db.execute(
-                "SELECT profile_hash FROM candidate_profiles WHERE approved=1"
-            )
-        }
-        if carry_over and judgment.profile_hash in earlier:
+        if carry_over and judgment.profile_hash in earlier_hashes:
             # An earlier APPROVED profile: the verdict was made against it, not the current one.
             # Every quoted CV segment is still re-checked below against the current profile.
             ctx["carried_over_from"] = judgment.profile_hash
@@ -590,19 +705,38 @@ def validate(
             inventory = [
                 item for item in ctx["inventory"] if item.section != "location" or item.id in judged
             ]
-            result = _assessment(
-                classified,
-                inventory,
-                ctx["people"],
-                ctx["profile"],
-                ctx["catalog"],
-                config,
-            )
+            try:
+                result = _assessment(
+                    classified, inventory, ctx["people"], ctx["profile"], ctx["catalog"], config
+                )
+            except EvidenceError as exc:
+                if (exc.stage, exc.reason) not in UNSCORABLE:
+                    raise
+                if judgment.overall.decision == "ELIGIBLE":
+                    raise EvidenceError(
+                        exc.stage,
+                        exc.requirement_id,
+                        f"{exc.reason}_so_not_eligible (the posting states nothing to score; "
+                        "an Eligible verdict needs scorable requirements; use UNVERIFIED)",
+                    ) from None
+                # No requirements or duties are stated, so there is nothing to score: save the
+                # verdict without a fit score. Such a job can never be Eligible (decision.py).
+                result = _assessment(
+                    classified,
+                    inventory,
+                    ctx["people"],
+                    ctx["profile"],
+                    ctx["catalog"],
+                    config,
+                    allow_unscored=True,
+                )
             errors += _check_experience(judgment, result, ctx)
         except EvidenceError as exc:
-            errors.append(
-                f"{exc.requirement_id or 'job'}: classification_invalid - {exc.stage}:{exc.reason}"
-            )
+            for each in getattr(exc, "all_errors", None) or [exc]:
+                errors.append(
+                    f"{each.requirement_id or 'job'}: classification_invalid - "
+                    f"{each.stage}:{each.reason}"
+                )
     errors += _check_overall(judgment, result)
     if errors:
         raise JudgmentError(errors)

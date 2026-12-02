@@ -364,10 +364,12 @@ def resolve_classifications(
     *,
     experience_months: int | None = None,
     notes: list | None = None,
+    allow_unscored: bool = False,
 ) -> list[dict]:
     by_id = {item.id: item for item in inventory}
     seen = set()
     findings = []
+    problems: list[EvidenceError] = []  # every bad line is reported together, not one per try
     for index, assignment in enumerate(response.items):
         field = f"items[{index}]"
         item = by_id.get(assignment.requirement_id)
@@ -406,22 +408,30 @@ def resolve_classifications(
             )
 
         if item is None:
-            raise fail(field + ".requirement_id", "unknown_id")
+            problems.append(fail(field + ".requirement_id", "unknown_id"))
+            continue
         if item.id in seen:
-            raise fail(field + ".requirement_id", "duplicate_id")
+            problems.append(fail(field + ".requirement_id", "duplicate_id"))
+            continue
         seen.add(item.id)
         if len(kinds) != len(set(kinds)):
-            raise fail(field + ".parts", "duplicate_kind")
+            problems.append(fail(field + ".parts", "duplicate_kind"))
+            continue
         if "nonreq" in kinds and len(kinds) != 1:
-            raise fail(field + ".parts", "contradictory_assignment")
+            problems.append(fail(field + ".parts", "contradictory_assignment"))
+            continue
         if item.heading and kinds != ["nonreq"]:
-            raise fail(field, "heading_misclassified")
+            problems.append(fail(field, "heading_misclassified"))
+            continue
         if item.section == "requirements" and not item.heading and "nonreq" in kinds:
-            raise fail(field, "mandatory_item_discarded")
+            problems.append(fail(field, "mandatory_item_discarded"))
+            continue
         if item.section == "preferred" and "req" in kinds:
-            raise fail(field, "preferred_marked_required")
+            problems.append(fail(field, "preferred_marked_required"))
+            continue
         if minimum_months(item.text) is not None and "exp" not in kinds:
-            raise fail(field, "experience_minimum_misclassified")
+            problems.append(fail(field, "experience_minimum_misclassified"))
+            continue
         # Items from the structured location fields (section "location") say where the job is
         # based, so plain "Remote" or a bare city is legitimately nonreq; the judge quotes a
         # real condition as eligibility, and Module 2 already screens region lists.
@@ -432,17 +442,20 @@ def resolve_classifications(
             and item.section != "location"
             and not discardable_location_text(item.text)
         ):
-            raise fail(field, "restriction_discarded")
+            problems.append(fail(field, "restriction_discarded"))
+            continue
         positive = [mention for mention in item.technologies if not mention.negated]
         if positive and "unresolved" in kinds and not AMBIGUOUS.search(item.text):
-            raise fail(field, "clear_skill_marked_unresolved")
+            problems.append(fail(field, "clear_skill_marked_unresolved"))
+            continue
         if (
             positive
             and item.section in {"requirements", "preferred"}
             and not any(kind in {"req", "pref"} for kind in kinds)
             and "unresolved" not in kinds
         ):
-            raise fail(field, "technical_item_misclassified")
+            problems.append(fail(field, "technical_item_misclassified"))
+            continue
         for kind in kinds:
             if kind in {"req", "pref"}:
                 labels = list(dict.fromkeys(mention.text for mention in positive)) or [
@@ -458,6 +471,10 @@ def resolve_classifications(
                     if requirement:
                         text = requirement.quote
                 findings.append(JobFinding(kind=kind, text=text, job_evidence_id=item.id))
+    if problems:
+        first = problems[0]
+        first.all_errors = problems
+        raise first
     if seen != set(by_id):
         missing = sorted(set(by_id) - seen)[0]
         raise EvidenceError(
@@ -476,4 +493,5 @@ def resolve_classifications(
         catalog,
         experience_months=experience_months,
         preferred_segments=frozenset(x.id for x in inventory if x.section == "preferred"),
+        allow_unscored=allow_unscored,
     )

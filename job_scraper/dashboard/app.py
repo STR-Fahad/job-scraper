@@ -10,6 +10,7 @@ import secrets
 import socketserver
 import sys
 import time
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
@@ -127,6 +128,9 @@ class Dashboard:
             if path == "/":
                 result = focus.build(
                     snapshot, tracking.statuses_by_job(db), query, feedback.latest(db)
+                )
+                result["freshness"] = focus.freshness(
+                    db, Path(self.database).parent / "link_sync.log"
                 )
                 return self.page(
                     "Jobs for you",

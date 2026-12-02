@@ -725,3 +725,59 @@ def test_a_good_fit_pick_still_lifts_a_senior_titled_job_out_of_the_senior_tab()
     fit = {1: {"verdict": "good_fit"}}
     result = focus.build(snapshot, {}, {"d": "ELIGIBLE"}, fit)
     assert result["counts"]["ELIGIBLE"] == 1 and result["counts"]["TOO_SENIOR"] == 0
+
+
+def test_unjudged_senior_titled_jobs_are_reported_as_set_aside_not_as_waiting():
+    from job_scraper.dashboard import focus
+
+    snapshot = _fake_snapshot([_row(1, "Software Engineer", "ELIGIBLE")])
+    snapshot.counts = {"final": {"not_judged": 10, "not_judged_senior": 4}}
+    result = focus.build(snapshot, {}, {"d": "ELIGIBLE"}, {})
+    assert result["not_judged"] == 6 and result["set_aside_senior"] == 4
+    page = focus.focus_page(result, "token")
+    assert "6 relevant jobs have not been judged yet" in page
+    assert "4 senior-titled jobs were set aside without judging" in page
+
+
+def test_the_overview_counts_split_unjudged_jobs_by_senior_title(env):
+    app, path, assessed = env
+    final = app.cache.current()[0].counts["final"]
+    assert 0 <= final["not_judged_senior"] <= final["not_judged"]
+
+
+def test_the_freshness_line_shows_dates_and_warns_about_an_old_collection(tmp_path):
+    from datetime import UTC, datetime
+
+    from job_scraper.dashboard import focus
+
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    info = {
+        "collected": "2026-11-24T15:32:00+00:00",
+        "oldest_source": "arbeitnow",
+        "oldest_collected": "2026-11-04T12:46:00+00:00",
+        "judged": "2026-12-01T09:00:00+00:00",
+        "link_sync": None,
+        "now": now.isoformat(),
+    }
+    line, stale = focus.freshness_line(info)
+    assert "Last collection: 2026-11-24 (6 days ago)" in line and stale
+    assert "oldest source (arbeitnow): 2026-11-04 (26 days ago)" in line
+    assert "last judged: 2026-12-01 (today)" in line and "last link sync: never" in line
+    fresh, old = focus.freshness_line({**info, "oldest_collected": "2026-11-30T10:00:00+00:00"})
+    assert not old
+    snapshot = _fake_snapshot([_row(1, "Software Engineer", "ELIGIBLE")])
+    result = focus.build(snapshot, {}, {"d": "ELIGIBLE"}, {})
+    result["freshness"] = info
+    assert "Collection is old" in focus.focus_page(result, "token")
+
+
+def test_freshness_reads_the_database_and_the_link_log(env, tmp_path):
+    from job_scraper.dashboard import focus
+
+    app, path, assessed = env
+    log = tmp_path / "link_sync.log"
+    log.write_text('{"at": "2026-11-30T10:00:00+00:00"}\n', encoding="utf-8")
+    info = focus.freshness(app.ro(), log)
+    assert info["link_sync"] == "2026-11-30T10:00:00+00:00"
+    assert info["judged"] is None or isinstance(info["judged"], str)
+    assert focus.freshness(app.ro(), tmp_path / "missing.log")["link_sync"] is None

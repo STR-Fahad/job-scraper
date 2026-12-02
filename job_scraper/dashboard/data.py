@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import matching, processing, ranking, reviews, tracking
+from ..decision import SENIOR_TITLE
 from ..storage import Store
 
 DIMENSIONS = ("category", "experience", "geography", "restrictions", "workplace")
@@ -100,6 +101,7 @@ def _assessment_view(entry) -> dict:
     if technical:
         view.update(
             score=technical["score"],
+            unscored=bool(technical.get("unscored")),
             confidence=technical["confidence_level"],
             coverage=technical["evidence_coverage"],
             ceiling=technical["score_ceiling"],
@@ -217,6 +219,10 @@ def _counts(rows, population) -> dict:
                 for status in ("ELIGIBLE", "INELIGIBLE", "UNVERIFIED")
             },
             "not_judged": sum(not r.get("final") for r in population),
+            "not_judged_senior": sum(
+                not r.get("final") and bool(SENIOR_TITLE.search(r.get("title") or ""))
+                for r in population
+            ),
         },
     }
 

@@ -920,3 +920,40 @@ def test_a_forward_looking_window_is_not_an_experience_requirement(text):
     from job_scraper.experience import parse_requirement
 
     assert parse_requirement(text) is None
+
+
+# ---- company history and time gaps are not experience minimums -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bret Taylor and Clay Bavor first met while working together at Google over 20 years ago.",
+        "Clay spent 18 years at Google, where he most recently led Google Labs.",
+        "She worked 12 years at a large bank before founding the company.",
+        "A 300 page report that lands 2 years after the program ends.",
+        "Results arrive 3 years later and cost a fortune.",
+        "For every 10 defaults the industry expects, we see 3. We reached profitability 2.5 years after launch.",
+        "A one-month paid sabbatical after 4 years",
+        "A raise every 2 years",
+    ],
+)
+def test_company_history_and_time_gaps_are_not_experience_requirements(text):
+    from job_scraper.experience import parse_requirement
+
+    assert parse_requirement(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "months"),
+    [
+        ("You have spent 3 years building REST APIs.", 36),
+        ("You've spent over 5 years working with Python.", 60),
+        ("At least 2 years of experience after your degree.", 24),
+        ("3+ years of professional experience required.", 36),
+    ],
+)
+def test_real_requirements_with_similar_wording_still_parse(text, months):
+    from job_scraper.experience import parse_requirement
+
+    assert parse_requirement(text).minimum_months == months

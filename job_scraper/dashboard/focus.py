@@ -9,7 +9,9 @@ leaves the filters and waits under Applied, using the existing application track
 nothing here applies for you. Pakistan hiring stays the separate Module 2 status on each job.
 """
 
-from datetime import date
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
 
 from .. import feedback
 from ..decision import SENIOR_TITLE
@@ -40,6 +42,77 @@ HELP = {
 # A job leaves the decision filters once it is past "saved" or "planned".
 SUBMITTED = frozenset({"APPLIED", "SCREENING", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"})
 STATUS_ORDER = ("APPLIED", "SCREENING", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN")
+
+
+STALE_COLLECTION_DAYS = 7
+
+
+def _days_ago(stamp, now):
+    try:
+        when = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0, (now - when).days)
+
+
+def freshness(db, link_log=None, now=None) -> dict:
+    """When the data was last collected, judged and link-checked (read-only; never raises)."""
+    now = now or datetime.now(UTC)
+    out = {
+        "collected": None,
+        "oldest_source": None,
+        "oldest_collected": None,
+        "judged": None,
+        "link_sync": None,
+        "now": now.isoformat(),
+    }
+    try:
+        out["collected"] = db.execute("SELECT max(finished_at) FROM collection_runs").fetchone()[0]
+        oldest = db.execute(
+            "SELECT source, max(last_seen) AS seen FROM job_sources WHERE lifecycle_state='active' "
+            "GROUP BY source ORDER BY seen LIMIT 1"
+        ).fetchone()
+        if oldest:
+            out["oldest_source"], out["oldest_collected"] = oldest[0], oldest[1]
+        out["judged"] = db.execute(
+            "SELECT max(created_at) FROM ai_assessments WHERE model LIKE 'claude-session%'"
+        ).fetchone()[0]
+    except Exception:  # an older database without these tables still renders the page
+        pass
+    try:
+        lines = Path(link_log).read_text(encoding="utf-8").splitlines() if link_log else []
+        out["link_sync"] = json.loads(lines[-1]).get("at") if lines else None
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def freshness_line(info) -> tuple[str, bool]:
+    """A one-line summary and whether the collection is old enough to warn about."""
+    now = datetime.fromisoformat(info["now"])
+
+    def part(label, stamp):
+        days = _days_ago(stamp, now)
+        if days is None:
+            return f"{label}: never"
+        return f"{label}: {stamp[:10]} ({'today' if days == 0 else f'{days} days ago'})"
+
+    oldest = info.get("oldest_collected") or info.get("collected")
+    days = _days_ago(oldest, now)
+    stale = days is None or days >= STALE_COLLECTION_DAYS
+    source = info.get("oldest_source")
+    text = " · ".join(
+        [
+            part("Last collection", info.get("collected")),
+            part(f"oldest source ({source})", oldest) if source else "",
+            part("last judged", info.get("judged")),
+            part("last link sync", info.get("link_sync")),
+        ]
+    )
+    text = " · ".join(piece for piece in text.split(" · ") if piece)
+    return text, stale
 
 
 def tally(applications: dict[int, dict], today: date | None = None) -> dict:
@@ -187,7 +260,9 @@ def build(snapshot, applications: dict[int, dict], raw: dict, fit: dict | None =
         "pages": pages,
         "items": items,
         "sources": sorted(sources),
-        "not_judged": snapshot.counts["final"]["not_judged"],
+        "not_judged": snapshot.counts["final"]["not_judged"]
+        - snapshot.counts["final"].get("not_judged_senior", 0),
+        "set_aside_senior": snapshot.counts["final"].get("not_judged_senior", 0),
         "tally": tally(applications),
     }
 
@@ -310,11 +385,12 @@ def _card(item, csrf, next_path, view) -> str:
     applied_tab = view == "APPLIED"
     detail, application = item["detail"], item["application"]
     status = item.get("final_status") or "NONE"
-    score = (
-        f'<div class="score"><b>{e(item["score"])}</b>fit score</div>'
-        if item.get("score") is not None and item.get("assessment_status") == "current"
-        else ""
-    )
+    if item.get("unscored") and item.get("assessment_status") == "current":
+        score = '<div class="score"><b>–</b>no score</div>'
+    elif item.get("score") is not None and item.get("assessment_status") == "current":
+        score = f'<div class="score"><b>{e(item["score"])}</b>fit score</div>'
+    else:
+        score = ""
     sources = " · ".join(name.capitalize() for name in item["sources"])
     if applied_tab and application:
         tag = (
@@ -437,6 +513,25 @@ def focus_page(result, csrf) -> str:
         if waiting
         else ""
     )
+    aside = result.get("set_aside_senior", 0)
+    more += (
+        f'<p class="note">{aside:,} senior-titled job{"s" if aside != 1 else ""} were set aside '
+        'without judging. <a href="/jobs?final=none">See them in Job Explorer</a>.</p>'
+        if aside
+        else ""
+    )
+    fresh = result.get("freshness")
+    if fresh:
+        line, stale = freshness_line(fresh)
+        more += (
+            f'<p class="note">{e(line)}'
+            + (
+                " · <b>Collection is old: new postings are not being picked up.</b>"
+                if stale
+                else ""
+            )
+            + "</p>"
+        )
     tally_html = (
         f'<p class="sub"><b>{e(tally_line(result["tally"]))}</b></p>' if applied_tab else ""
     )

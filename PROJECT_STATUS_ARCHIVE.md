@@ -1,0 +1,193 @@
+# Job Scraper — Status Archive (entries from 2026-11-16 and earlier)
+
+Historical snapshots moved out of `PROJECT_STATUS.md` on 2026-12-01 so the current status stays short. Treat everything here as history: current code, tests and `PROJECT_HANDBOOK.md` outrank it. Entries marked "uncommitted" were later committed (see the commit blocks in `PROJECT_STATUS.md`).
+
+## 2026-11-16 — Commits for the work since Module 4 (code and tests committed; documentation follows)
+
+| Item | Result |
+|---|---|
+| Commits | `b279741` MODULE_2_3_REFRESH_QUALITY_AND_PARSER_FIXES (Module 2 v3.9, requirements-v4, evidence-v12, config boards); `78e1e93` MODULE_3_FINAL_DECISION_AND_SESSION_JUDGMENT (`decision.py` final-v4, `judge.py`, ranking/CLI wiring); `82dd6f8` DASHBOARD_FOCUS_MAIN_PAGE (Focus page, More menu, new colours). All on `main`, not pushed |
+| Verification at the committed state | Full suite **877 passed**; Ruff check and format, `pip check` clean; real database `integrity_check` ok, 0 foreign-key violations; 238 judged jobs (Eligible 12 / Ineligible 165 / Unverified 61 under final-v4); profile v3 approved |
+| Not committed (intentionally) | `.claude/launch.json` (local preview config), everything under ignored `work/` and `data/` (evidence, judgments, database, backups) |
+| Known limits | Judgments of 210 jobs were carried over from profile v2, not re-judged; the policy tags read only what the approved profile shows; Linux/cloud/distributed-systems evidence would resolve more Unverified jobs; location-unclear jobs stay Unverified |
+
+## 2026-11-16 — Fewer Unverified: three approved policy rules, `final-v4` (committed 2026-11-16, see the commit block above)
+
+| Item | Result |
+|---|---|
+| Why | 132 of 238 judged jobs were Unverified. Analysis: 44 wrong role type, 35 location/office unclear, 7 mostly supported, 10 barely supported, 36 in between; the missing-evidence leaders were Linux (43 jobs), cloud (22), kernel/embedded (20), distributed systems (20), open source (19) |
+| Rules (user-approved 2026-11-16, derived at read time in `decision.py`, nothing stored) | **1 out_of_scope**: judgment reason codes name a non-software role type (support, QA, developer relations, research-level, FinOps, hardware enablement) → INELIGIBLE. **3 good_enough_fit**: ≥60% of ≥3 mandatory (`req`) verdicts met/partial, none unmet, no open location/office/language code, score rules not INELIGIBLE → ELIGIBLE. **4 poor_fit**: ≤25% of ≥4 mandatory verdicts supported → INELIGIBLE. Rule 2 (location default) was not adopted: location-unclear jobs stay Unverified |
+| Effect on real data | Unverified 132 → 61, Ineligible 101 → 165 (48 out_of_scope, 16 poor_fit), Eligible 5 → 12 (7 good_enough_fit: 2879 Nexoya, 2896 Bromcom, 2918 and 2919 Tether, 5110 and 5124 Canonical, 5182 Supabase). Hard blockers and a confirmed judgment still win; tags name the rule that fired |
+| Tests | 4 new decision tests; full suite **877 passed**, Ruff/`pip check`/`git diff --check` clean; dashboard restarted |
+| Limits | Policy tags read only what the approved profile shows (missing evidence is not proof of a missing skill); Linux, cloud and similar facts from the owner would resolve more jobs |
+
+## 2026-11-16 — Profile v3 approved by the user and carried-over judgments (committed 2026-11-16, see the commit block above)
+
+| Item | Result |
+|---|---|
+| Approval | The user approved `work/evidence/PROFILE_V3_FOR_APPROVAL.json`; `profile approve` created **version 3**, hash `10af4f25…`, 15 months unchanged (v2 row untouched). A verified backup `data/backups/jobs-pre-profile-v3-*` was taken first. The profile sanitizer rejected GitHub URLs, so the approved copy cites repos by name; full URLs stay in the evidence report |
+| Effect | All 328 earlier assessments became stale (kept). Added `match judge-import --carry-over`: accepts a verdict made under an EARLIER APPROVED profile (never an unknown hash), re-checks every quote against the current profile and labels the row `provenance.carried_over_from_profile_hash`; the Focus card says "judged under an earlier profile; not yet re-judged with v3". 210 of 219 verdict files were carried over (the other 9 are verdicts for jobs logged as skipped because of the parser false positive and never imported). Not a re-judgment |
+| State | 210 current judgments; final ELIGIBLE 5 / INELIGIBLE 88 / UNVERIFIED 117 (unchanged); integrity ok, 0 foreign-key violations, 538 assessments; dashboard restarted (Eligible 4 + 1 applied, Unverified 117, Ineligible 88). Suite **873 passed**, Ruff clean |
+| Next | Re-judge under v3 the jobs that can gain from the new evidence: the top 15 and P1/P2 jobs in `work/evidence/NARROWING_ANALYSIS.md` (not started; needs the user's go) |
+
+## 2026-11-16 — GitHub evidence analysis and profile v3 DRAFT (read-only; now approved, see above)
+
+| Item | Result |
+|---|---|
+| Source | GitHub CLI logged in as the owner's personal account (read-only `gh` calls): 23 repos (1 private, solo Rails 8 app), 2 merged PRs (both in the owner's team repo), no org memberships. The Dubizzle work is **not visible** from this account (three public Dubizzle orgs exist; no membership, no SSO header) |
+| Output (Git-ignored, under `work/evidence/`) | `PROFILE_V3_DRAFT.json` (schema-valid, every new line tagged `[DRAFT v3 - NOT APPROVED]` with its source URL; professional entries and the 15-month snapshot identical to v2), `PROFILE_V3_EVIDENCE_REPORT.md`, `NARROWING_ANALYSIS.md`, raw data in `github/` |
+| Evidence effect | Personal/academic repos are PROJECT evidence only. After the owner's answers (the team repo written by the owner; the private Rails repo is the existing Instagram chat bot project) the deterministic scorer would move CLIP, PEFT, Webhooks to project and add Go, TypeScript, Expo, OpenAPI as project; Docker, PostgreSQL, GitHub Actions, CI/CD, Git/GitHub, testing stay listed-only to it (its project detector is alias-based), though the session judge can cite the narrative. Code check: the chat bot has a pgvector retrieval layer but no tool/function calling, so agents and tool calling stay unproven. `PROFILE_V3_FOR_APPROVAL.json` is an unapproved, tag-free copy; nothing was imported |
+| Database | Unchanged: profile v2 still the only approved profile (hash `937592b4ca8e`); no assessment or classification written; no jobs re-judged |
+| Open | Facts to confirm before v3 can be approved are listed in section 6 of the report; the Dubizzle work needs the right GitHub account or an export |
+
+## 2026-11-11 — Judging batches 2 and 3, parser fix `evidence-v12` (committed 2026-11-16, see the commit block above)
+
+| Item | Result |
+|---|---|
+| Batch 2 | 25 jobs sent (Canonical, Supabase non-senior, plus GitLab #2932 and Tether #2919; support, sales and trainer titles dropped); 24 saved, 1 skipped. GitLab #2932 became the 4th ELIGIBLE; everything else UNVERIFIED. The session stopped itself only on a usage check (5-hour limit read at 46-57%, guard at 98%) |
+| Parser fix | Job 4997 failed import because "a 10 year enterprise security commitment" was read as a 10-year candidate minimum (also "up to 15 years of security and maintenance commitments"). `experience.COMMITMENT_AFTER` now skips employer promises; **`EVIDENCE_VERSION` is `evidence-v12`**, so all judgments went stale and the 70 saved verdict files were re-imported without re-judging (70 saved, 0 rejected). Suite **871 passed**, Ruff clean |
+| State after | 70 current judgments; final ELIGIBLE 4 / INELIGIBLE 1 (550) / UNVERIFIED 65; integrity ok, 0 foreign-key violations, 188 assessments (184 session rows incl. re-imports) |
+| Batch 3 | 17 Arbeitnow jobs that are explicitly remote and match the target stack (the other 87 target-stack Arbeitnow jobs have no workplace flag, i.e. city offices, and were held back): 17 saved, 0 skipped. New ELIGIBLE: ElevenLabs #4092; new INELIGIBLE: Tether #2897 (internship for MSc/PhD candidates) and #2900 (Master's degree required); the 14 others UNVERIFIED (mostly Tether AI research roles). 5-hour limit read 13%, weekly 17% afterwards |
+| State after batch 3 | 87 jobs judged (of 1,141): ELIGIBLE 5 / INELIGIBLE 3 / UNVERIFIED 79; integrity ok, 0 foreign-key violations, 205 assessments (201 session rows). 1,054 still unjudged: ~538 senior titles, ~87 office-based Arbeitnow target-stack jobs, ~231 other Arbeitnow, 175 German/French postings |
+
+## 2026-11-11 — Dashboard main page redesigned: Focus view (committed 2026-11-16, see the commit block above)
+
+| Item | Result |
+|---|---|
+| Behavior | `/` is now the Focus page (template 1 chosen by the user): Eligible / Unverified / Ineligible tabs from the Module 3 final decision, search and source filter, expandable job cards, **Mark applied** (tracker status APPLIED) that removes a job from the filters into an **Applied** tab, with **Undo** (back to SAVED). Only judged, active, listed jobs are listed; the count of unjudged jobs links to Job Explorer. Overview moved to `/overview`; other pages are under a **More** menu. New warm-paper / forest-green scheme on every page |
+| Code | New `dashboard/focus.py`; `render.py` (nav, layout, CSS), `app.py` (routes); no schema or tracker change, no JavaScript (CSP unchanged) |
+| Tests | 4 new Focus tests and 2 updated (`/overview`); full suite **870 passed**, Ruff/`pip check`/`git diff --check` clean. Real database: integrity ok, 0 applications created by testing (the apply flow was exercised on a temporary database in tests only) |
+| Limits | Pages show 25 jobs each; the unjudged jobs are not listed on the main page; closed or unlisted jobs are hidden from the filters; narrow screens stack the buttons under each card |
+
+## 2026-11-06 — Module 3 session judgment `judgment-v1`, decision `final-v2` (committed 2026-11-16, see the commit block above)
+
+| Item | Result |
+|---|---|
+| Behavior | Claude in a local Claude Code session judges one job against the **approved sanitized profile**; no Gemini, no API key, no external request. `match judge-export --job-id N` writes a review packet (numbered job items, profile segments with P-IDs, skills catalog, fixed 15-month experience, untrusted-data notice, verdict template) to ignored `work/judgments/`; the session writes `work/judgments/job-N.json`; `match judge-import --file PATH` validates in Python and only then saves. Invalid files save nothing and list every reason (exit 1) |
+| Validation | Job must be in the candidate population (Module 2 INELIGIBLE rejected); job fingerprint and profile hash must match; every requirement ID exactly once; job quote must be inside that item's text and CV quote inside the cited profile segment; skills-list-only evidence cannot be credited; `met` on a "professional/production" item needs `experience[...]` evidence and, for a named technology, evidence that names it; numeric total-experience minimums are decided by Python (contradicting verdict or project/education evidence rejected; the file has no years field); ELIGIBLE needs no unmet mandatory item; INELIGIBLE needs a Python-confirmed experience gap or a quoted unmet hiring condition; a missing skill alone cannot make INELIGIBLE |
+| Storage | Additive `ai_assessments` rows only (model `claude-session`, `-2`… for revisions; `assessment_mode` `session_judgment`; own rule hash = base rule hash + `judgment-v1`, so any Module 2/3 version change makes it stale). **No schema change.** A verified `jobs-pre-judgment-*` backup is made before the first such row. Existing assessments, classifications, profiles and history are untouched; the deterministic score is computed from the session's requirement kinds with the production resolver and stored beside the verdicts as the cross-check, with disagreements listed |
+| Decision | `decision.py` `final-v2`: hard blockers (current manual restriction; experience gap ≥ 12 months) first, then the judgment combined with the score rules: judgment ELIGIBLE + score rules INELIGIBLE → UNVERIFIED `judgment_conflicts_with_score`; judgment UNVERIFIED + score ceiling < 60 → INELIGIBLE; otherwise the more cautious of the two. A current judgment replaces the Gemini/offline assessment as the row's technical view in `rank`/dashboard; Gemini rows stay in the history |
+| INELIGIBLE rule fix (2026-11-11) | `judge-import` now rejects an INELIGIBLE whose blocker is an experience gap below `EXPERIENCE_GAP_INELIGIBLE_MONTHS` (12) or not a total-experience minimum; `decision.hard_blocker` is shared, and `decide` reads an older INELIGIBLE row with such a blocker as UNVERIFIED `judgment_blocker_not_confirmed` (job #22 was INELIGIBLE on a 9-month gap; it now reads UNVERIFIED; the stored row is unchanged). Suite **860 passed** |
+| Scoped-years fix (2026-11-11) | Years tied to one skill or area ("Strong Haskell skills with at least 3 years", "3+ years of experience building and operating cloud infrastructure") were read as total experience, so jobs 5205 and 5226 showed INELIGIBLE although the verdict said UNVERIFIED. `experience.scoped_years_text` now marks them scope `technology` at the source: **`EVIDENCE_VERSION` is `evidence-v11`**, `decision` is `final-v3` (also reads old rows by the same rule, and adds a note when scoped years exceed the career). The version bump made all session judgments stale; the 44 valid saved verdict files were re-imported (new revision rows, old rows kept) with no re-judging. `job-22.json` was rejected by the new INELIGIBLE rule and needs re-judging as UNVERIFIED. Now: 44 current judgments, final ELIGIBLE 3 / INELIGIBLE 1 (550) / UNVERIFIED 40, #22 stale. Suite **866 passed**, Ruff/`pip check`/`git diff --check` clean, integrity ok, 0 foreign-key violations |
+| Privacy change | The labeler sees the sanitized approved profile (previously only Gemini-side job text). It stays on this computer; the saved row records this in `provenance.privacy` |
+| Tests | New `tests/test_judge.py` (26 cases: valid save, read-only export, ranking use, staleness, tampered job, wrong profile, 13 rejection mutations, experience override, project-as-employment, Module 2 INELIGIBLE, manual restriction, prompt-injection line, combination rules, CLI + backup). Full suite **857 passed**; Ruff check/format, `pip check`, `git diff --check` clean. Real database (read-only URI): `integrity_check` ok, 0 foreign-key violations, 4 assessments, 0 session judgments. Dry run: `match judge-export --job-id 4982` produced a 64-item, 175-segment packet (114 KB) outside the repo; nothing was judged or saved on real jobs |
+| Limits | Judging is manual, one job at a time; a packet is large (~30k tokens). The labeler's CV-evidence check is textual (quote in segment, technology named), not semantic. `python_experience_comparison` in the packet is shown for any item containing a number of years, including non-experience wording; only items classified `exp` are enforced. Job text over 12,000 characters is refused. Thresholds (12 months, 60) untested against reviewed examples |
+
+## 2026-11-06 — Module 3 final suitability decision `final-v1` (committed 2026-11-16, see the commit block above)
+
+| Item | Result |
+|---|---|
+| Behavior | New `job_scraper/decision.py`: a derived, never-stored ELIGIBLE / INELIGIBLE / UNVERIFIED *suitability for applying* tag per ranking row. Module 2 INELIGIBLE jobs stay outside the population; Module 3 only tags the rest. Rules, first match wins: current manual `confirmed_restricted` → INELIGIBLE; confirmed total-experience minimum ≥ 12 months above approved (`EXPERIENCE_GAP_INELIGIBLE_MONTHS`, a judgment, not data-derived) → INELIGIBLE; score ceiling < 60 → INELIGIBLE; score ≥ 60 → ELIGIBLE; else UNVERIFIED. No current assessment → no tag. Missing CV skill alone never decides |
+| Separation | Pakistan hiring stays the Module 2 status, carried in the decision as `pakistan_hiring`; ELIGIBLE does not mean employer-confirmed hiring |
+| Wiring | `ranking.build` adds `final`; `rank list --final`, counts and text output, `rank explain`; dashboard: overview final-decision counts, "Final (M3)" column and filter in Job Explorer, rankings and My Applications, job-detail header with separate "Pakistan hiring (Module 2)" and "Suitability (Module 3)" labels, "Not judged yet" view (`/jobs?final=none`); dashboard tests 18 |
+| No migration | No schema change, no assessment or cache invalidation, no Gemini call, profile untouched |
+| Tests | New `tests/test_decision.py`; one existing counts assertion updated. Full suite **829 passed**; Ruff check/format, `pip check`, `git diff --check` clean. Real database read with `rank list` only |
+| Limits | All current assessments are stale, so every job shows no decision until re-assessed (paid, needs your authorization). Thresholds (12 months, 60) are untested against real reviewed examples |
+
+## 2026-11-04 — Database refresh and Module 2/3 quality improvement (committed 2026-11-16, see the commit block above)
+
+| Item | Result |
+|---|---|
+| Collection | `collect --all --max-pages 10` (Himalayas and Arbeitnow partial, Remotive exhaustive and closed 1 job) plus new boards Canonical (Greenhouse, 314) and Supabase (Ashby, 69). 2,985 → 5,250 jobs; 0 merged, 0 errors; population 781 → 1,141 |
+| Module 2 | `pakistan-0-3-v3.9`: year parsing under headings and context words, time-frame months no longer experience, conditional office rules cannot exclude, student-only roles INELIGIBLE, provider location text ("Home based - Worldwide", "Remote, Global"), "every time zone" and "work from home" wording |
+| Module 3 | `requirements-v4` / `evidence-v10`: relevance needs a software-engineering title; ambiguous location policy (GitLab R051) normalizes `nonreq` to `unresolved` with a saved trace; job-board footers are not hiring conditions; Module 3B reads number words and brackets like Module 2; unmarked "X or Y" lists are alternatives, slash lists stay unresolved. Prompt, schema, scoring unchanged; rule hash `d3840f80db715d79` |
+| Cache | assessments #1–#4 are stale and preserved; offline rescore cannot refresh them (compatibility contract); no replacement was generated |
+| Tests | **815 passed** (695 + 120); Ruff, `pip check`, `git diff --check` clean; integrity ok, foreign keys 0; no Gemini request |
+| Reports | `work/DATABASE_REFRESH_AND_SOURCE_AUDIT.md`, `work/MODULE_2_3_QUALITY_IMPROVEMENT.md`, `work/PROMISING_REMOTE_ENGINEERING_JOBS.md` |
+
+## 2026-11-04 — Module 4 local dashboard and application tracking (committed with `92b1d2a`, tag `module-4-dashboard-application-tracking`)
+
+| Item | Result |
+|---|---|
+| Baseline | `main` at `f2cf099` (clean) before work; code committed as `92b1d2a`; documentation committed separately |
+| Added | `job_scraper/tracking.py`, `job_scraper/dashboard/` (`data.py`, `render.py`, `app.py`), CLI `dashboard`, `tests/test_tracking.py`, `tests/test_dashboard.py` |
+| Modified | `job_scraper/cli.py` (new command), `job_scraper/ranking.py` (optional `population=` argument only), `job_scraper/storage.py` (one call that re-points an application when `upsert` merges duplicate jobs) |
+| Database | additive tables `job_applications`, `job_application_history`, `app_tracking_meta`; verified backups `jobs-pre-module4-tracking-20261104T121408Z` and an automatic `jobs-pre-tracking-*`; migration tested on a copy first; `user_version` still 2; integrity ok, foreign keys 0 |
+| Tests | Full suite **695 passed** (658 + 37 new), re-run before the commit; Ruff check/format, `pip check`, `git diff --check` clean; real database integrity ok, foreign keys 0, 0 application records (none created by testing) |
+| Smoke | Browser pane: overview, explorer search/filters, rankings, job detail, save job and status change on a database copy; HTTP checks of all pages against the real database (read-only, 54–85 ms warm) |
+| Limits | No assessments are triggered from the UI (CLI only); first load builds the cache (~7 s); filtering runs in memory over lightweight rows (fine for tens of thousands of jobs); `signature()` change detection costs ~50 ms per request; Module 3 limitations unchanged |
+
+## 2026-11-04 — Module 2/3 parsing and restriction validation (committed with `91ecfe3`, tag `module-2-3-parsing-restriction-validation`)
+
+| Item | Result |
+|---|---|
+| Module 2 | `pakistan-0-3-v3.6`: number-word and bracketed experience minimums (`five years`, `[3+] years`) with contract, probation, recency, degree-alternative and approximate-wording guards; hyphenated `-based` compounds and `based on/upon` no longer create geography exceptions, while `UK-based`, `US-based`, `Berlin-based`, `non-US-based` and explicit country exclusions still do. Database reclassified offline (2,985 jobs; ELIGIBLE 0 / INELIGIBLE 806 / UNVERIFIED 2,179; matching population 781) from verified backups; history preserved |
+| Module 3 | `requirements-v3`: compensation-only geography, equal-opportunity text and bare labels may be `nonreq`; explicit hiring, residency, work-authorization and `only available/limited to` wording cannot be discarded, even mixed with salary text; claim quotes cut at word boundaries. Prompt `match-v9`, schema `analysis-v7`, `score-v6`, `evidence-v9` unchanged; rule hash `0dee3c1c25182af7` |
+| Live results | One request for #2932 failed validation (R034, then R051 `nonreq`; nothing saved). One request for #2919 succeeded: assessment #4, score 0/100, low confidence, coverage 15% (profile lists Git/CI/AI tools without narrative evidence; see `work/MODULE_3_EVIDENCE_QUALITY_AUDIT.md`) |
+| Tests | Full suite **658 passed**; Ruff, `pip check`, `git diff --check` clean; SQLite integrity ok, foreign keys 0 |
+| Known limits | Detector is phrase based; model may label location-policy text `nonreq` (GitLab R051); Module 3B experience parser does not read written number words; Pakistan eligibility remains UNVERIFIED for all jobs; approved profile unchanged at 15 months |
+
+## 2026-11-02 — Experience final compatibility review (uncommitted)
+
+| Item | Observed value |
+|---|---|
+| Hashing | `profile_hash` is representation independent: 1.25 years = 15 months, 1.5 = 18, 2.0 = 24 hash identically; all 961 month counts 0-960 hash differently; the real v1 and v2 stored hashes recompute exactly. A changed approved amount makes assessments stale (tested at 16, 18 and 24 months) |
+| Versions | Experience resolution changed materially against evidence-v8, so **`EVIDENCE_VERSION` is now `evidence-v9` and `SCORING_VERSION` `score-v6`**. Assessments #1 (score-v4) and #2 (score-v5) are stale and preserved |
+| Fixes | Month-based minimums were being dropped from the score (a bare quote lost its context); preferred, maximum and "or equivalent" experience lines were scored as mandatory minimums (also under evidence-v8); both fixed |
+| Real database | Backup `data/backups/jobs-pre-experience-rescore-20261101T215642Z.sqlite3` (verified identical, integrity ok). New offline row **#3** for job 22 (`offline_rescore`, score-v6/evidence-v9, score 2, token usage `{}`, source #2); rows #1 and #2 byte-identical; every other table unchanged; integrity ok, 0 FK violations |
+| Job 22 | approved 15 months, required 24, gap 9 months, experience UNMATCHED, Module 2 UNVERIFIED, only credit still the Python project PARTIAL |
+| Tests | Full suite **548 passed**; Ruff, `pip check`, `git diff --check` clean |
+| Live calls | None |
+
+Report: ignored `work/EXPERIENCE_FINAL_COMPATIBILITY_REVIEW.md`. The "no version bump" decision recorded in the section below was reversed by this review.
+
+## 2026-11-02 — Experience in years and months (uncommitted)
+
+| Item | Observed value |
+|---|---|
+| Behavior | Candidate experience is held and compared as whole months and shown as years and months. Approved profile v2 (`experience_years: 1.25`, unchanged in the database) reads as **15 months = 1 year, 3 months**. Job 22's 2+ years is **24 months**; gap **9 months**; still UNMATCHED |
+| Compatibility | No migration. Legacy decimal years convert exactly (inexact values round down and are reported). `profile_hash` is representation-independent: v2's stored hash recomputes exactly, and re-approving in months keeps it. Score-v5 / evidence-v8 / rule hashes unchanged; replay of job 22's saved classifications is identical to assessment #2 |
+| Code | New `job_scraper/experience.py`; `candidate.py`, `evidence.py`, `requirements.py`, `matching.py`, `ranking.py` updated; Module 2 untouched |
+| Tests | New `tests/test_experience.py` (25 test functions, 71 cases); full suite **520 passed**; Ruff check/format and `pip check` clean |
+| Real database | Read-only plus scratch copies. All table hashes identical to the earlier baseline; integrity ok; no review table; assessments #1 (score-v4) and #2 (score-v5) unchanged |
+
+Report: ignored `work/EXPERIENCE_YEARS_MONTHS_REPORT.md`.
+
+## 2026-11-02 — Final 3B.2 eligibility-review safety refinements (uncommitted)
+
+| Item | Observed value |
+|---|---|
+| Behavior | A current evidence-backed `confirmed_restricted` review moves a job to a separate non-recommended section (no rank, not queued for assessment; scores/assessments/reviews kept). Reviews carry the job fingerprint; a changed job makes them `needs_reverification` (derived at read time, rows never rewritten); restored when content returns or a new review is added. Evidence is the user's claim: never fetched or verified |
+| Code | `reviews.py` (`fingerprints`, `annotate`, `label`, derived `currency`), `ranking.py` (restricted section, queue exclusion, flags, shared renderers), `cli.py` (`--only-restricted`, `review list --outdated`), `processing.snapshots(job_id)` optional filter |
+| Tests | `tests/test_ranking.py` now 40 tests (15 new safety tests); full suite **449 passed**; Ruff check/format (50 files), `pip check`, `git diff --check` clean |
+| Real database | Read-only commands only. 350 jobs, population 2, 1 current assessment (job 22, #2, score-v5, score 2, coverage 29%), job 22 Module 2 **UNVERIFIED**, score-v4 row #1 retained and stale. All tables identical before and after; integrity ok, 0 FK violations. No review table yet (created by the first `review add` after a backup) |
+| Live calls | None |
+
+Report: ignored `work/MODULE_3B2_FINAL_SAFETY_REVIEW.md`.
+
+## 2026-11-02 — Module 3B.2 local rankings and manual review (uncommitted)
+
+| Item | Observed value |
+|---|---|
+| Code | New `job_scraper/ranking.py` and `job_scraper/reviews.py`; CLI `rank list/explain/queue` and `review list/show/add` in `cli.py` |
+| Schema | New append-only `eligibility_reviews` table, created lazily by the first `review add` after a verified backup. **Not yet created in `data/jobs.sqlite3`** (no review was entered); verified on a scratch copy |
+| Tests | New `tests/test_ranking.py` (25 tests); full suite **434 passed**; Ruff check/format (50 files) clean |
+| Real database (read-only commands) | 350 jobs; ranking population **2** (jobs 21, 22); **1** current assessment (job 22: assessment #2, score 2, coverage 29%); **1** awaiting assessment (job 21, missing); 0 stale. All tables, hashes and the backup folder unchanged after running every `rank`/`review` command; integrity ok, 0 FK violations |
+| Live calls | None; no collection |
+
+Report: ignored `work/MODULE_3B2_RANKING_REVIEW.md`. Limits: one real scored job; rankings are structurally verified with synthetic fixtures only; duty credit is still conservative.
+
+## 2026-11-02 — Final 3B.1 audit and offline rescore (committed with `58c7524`)
+
+| Item | Observed value |
+|---|---|
+| Code | `matching.rescore` plus shared `_assessment`/`_save`/`_approved_profile` helpers; CLI `match rescore`; `results` shows `assessment_mode`/`provenance` |
+| Tests | New `tests/test_offline_rescore.py` (9 tests); full suite **409 passed**; Ruff check/format (47 files), `pip check`, `git diff --check` clean |
+| Database write | Backup `data/backups/jobs-pre-score-v5-rescore-20261101T205759Z.sqlite3` (integrity ok, identical rows) taken first. Added `ai_assessments` row **2** for job 22: offline_rescore, score-v5, score **2**, coverage 29%, ceiling 73, `low_score_unresolved_evidence`, source assessment 1, token usage `{}` |
+| Preservation | Row 1 (live, score-v4, score 0) byte-identical and reported stale; jobs, sources, classifications, history, profiles and lifecycle events unchanged; integrity ok, 0 FK violations |
+| Live calls | None |
+
+Report: ignored `work/MODULE_3B1_FINAL_SCORING_AUDIT.md`. Module 3B.1 is complete for manual-review use; next is Module 3B.2.
+
+## 2026-11-02 — Module 3B.1 scoring calibration (uncommitted)
+
+| Item | Observed value |
+|---|---|
+| HEAD | still `ae97cf7`; changes are uncommitted and unpushed |
+| Code changed | `job_scraper/evidence.py` (evidence-v8), `job_scraper/matching.py` (score-v5), `job_scraper/requirements.py` (shared technology list only; requirements-v2 unchanged) |
+| Tests | New `tests/test_scoring_calibration.py` (34 tests) and `tests/fixtures/scoring_calibration.json` (17 synthetic cases); 4 existing tests updated for the new semantics. Full suite **400 passed** |
+| Checks | Ruff check passed; Ruff format: 46 files formatted; `pip check`: no broken requirements; `git diff --check`: clean |
+| Database | Read-only: `integrity_check=ok`, 0 foreign-key violations; jobs, sources, classifications, history, profiles and lifecycle events identical to the pre-job-22 backup; the score-v4 job-22 assessment (score 0) is retained and reported **stale** |
+| Live calls | None |
+
+Behavior: headline score uses applicable category weight; separate `confidence` (evidence coverage, score ceiling, interpretation); explicit OR groups scored once; project evidence matches unqualified skill mentions but is PARTIAL against professional/proficiency wording; technology-specific years are not inferred from total years. Offline replay of job 22's saved classifications under the new rules: **score 2/100**, evidence coverage 29%, ceiling 73, `low_score_unresolved_evidence`; the 2+ years requirement stays UNMATCHED and Module 2 eligibility stays UNVERIFIED. Details: ignored `work/MODULE_3B1_SCORING_CALIBRATION.md`.

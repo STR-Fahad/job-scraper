@@ -321,11 +321,15 @@ class Store:
 
     def expire_jobs(self, now=None):
         checked = (now or datetime.now(UTC)).isoformat()
+        due = self.db.execute(
+            "SELECT source,board,source_id,lifecycle_state FROM job_sources WHERE lifecycle_state IN ('active','unknown') AND julianday(json_extract(payload,'$.expires_at')) <= julianday(?)",
+            (checked,),
+        ).fetchall()
+        if not due:  # the usual case: nothing to expire, so skip the writes and the extra scans
+            self.db.commit()  # as before, finish any transaction the caller left open
+            return 0
         with self.db:
-            for row in self.db.execute(
-                "SELECT source,board,source_id,lifecycle_state FROM job_sources WHERE lifecycle_state IN ('active','unknown') AND julianday(json_extract(payload,'$.expires_at')) <= julianday(?)",
-                (checked,),
-            ).fetchall():
+            for row in due:
                 self._event(
                     tuple(row[:3]), row[3], "expired", checked, {"reason": "explicit_expiry"}
                 )
@@ -341,10 +345,14 @@ class Store:
                 self._refresh_job(row[0])
             return cursor.rowcount
 
-    def list_jobs(self, include_history=False):
+    def list_jobs(self, include_history=False, job_id=None):
         self.expire_jobs()
         table = "job_details" if include_history else "discovery_jobs"
-        return [dict(r) for r in self.db.execute(f"SELECT * FROM {table} ORDER BY id")]
+        if job_id is not None:
+            rows = self.db.execute(f"SELECT * FROM {table} WHERE id=?", (job_id,))
+        else:
+            rows = self.db.execute(f"SELECT * FROM {table} ORDER BY id")
+        return [dict(r) for r in rows]
 
     def host_deadline(self, host):
         row = self.db.execute(

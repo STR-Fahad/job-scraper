@@ -10,12 +10,18 @@ from pydantic import ValidationError
 
 from . import feedback as fit_feedback
 from . import overrides as blocker_overrides
+from .backups import DEFAULT_KEEP_DAYS, DEFAULT_KEEP_NEWEST
+from .backups import prune as prune_backups
+from .backups import render as render_backups
 from .collectors import COLLECTORS
 from .config import load_settings
 from .discovery import discover
 from .gemini import check_connection
 from .http import CollectionError, HttpClient
 from .judge import JudgmentError, export_packet, import_judgment
+from .judgecloud import export_batch, import_verdicts
+from .judgecloud import render_import as render_cloud_import
+from .judgeplan import write_plan
 from .linkcheck import bundle_tool, check_links, export_links, import_results, render_import
 from .linkcheck import render as render_link_check
 from .matching import (
@@ -105,6 +111,11 @@ def main(argv=None):
     )
     matching.add_argument("--file", type=Path, help="judge-import: the verdict JSON to validate")
     matching.add_argument("--output", type=Path, help="judge-export: packet path")
+    matching.add_argument(
+        "--no-profile",
+        action="store_true",
+        help="judge-export: leave the CV out of the packet (written once to a profile file)",
+    )
     matching.add_argument(
         "--carry-over",
         action="store_true",
@@ -214,6 +225,35 @@ def main(argv=None):
     )
     link_out.add_argument("--source", choices=sorted(COLLECTORS))
     link_out.add_argument("--include-ineligible", action="store_true")
+    prune_cmd = sub.add_parser(
+        "backups-prune",
+        help="List (dry run) or delete old database backups; keeps the newest and recent ones",
+    )
+    prune_cmd.add_argument("--keep-days", type=int, default=DEFAULT_KEEP_DAYS)
+    prune_cmd.add_argument("--keep-newest", type=int, default=DEFAULT_KEEP_NEWEST)
+    prune_cmd.add_argument("--apply", action="store_true", help="Delete the listed files")
+    plan_cmd = sub.add_parser(
+        "judging-plan",
+        help="Write work/judgments/NEW_COLLECTION_PLAN.md: unjudged jobs that pass the cheap filters",
+    )
+    plan_cmd.add_argument("--dir", type=Path, default=Path("work/judgments"))
+    cloud_out = sub.add_parser(
+        "judging-export",
+        help="Export the next unjudged jobs, the CV profile and the checker into a private repo folder",
+    )
+    cloud_out.add_argument(
+        "--repo", type=Path, required=True, help="Local clone of the private repo"
+    )
+    cloud_out.add_argument("--count", type=positive_int, default=10)
+    cloud_out.add_argument(
+        "--chunks", type=positive_int, default=2, help="One chunk per cloud judge"
+    )
+    cloud_out.add_argument("--judgments-dir", type=Path, default=Path("work/judgments"))
+    cloud_in = sub.add_parser(
+        "judging-import", help="Validate (and with --apply save) verdicts pushed by cloud judges"
+    )
+    cloud_in.add_argument("--repo", type=Path, required=True)
+    cloud_in.add_argument("--apply", action="store_true")
     link_in = sub.add_parser(
         "link-import",
         help="Record link-check results from a cloud runner (dry run unless --apply)",
@@ -226,6 +266,10 @@ def main(argv=None):
         links,
         link_out,
         link_in,
+        prune_cmd,
+        plan_cmd,
+        cloud_out,
+        cloud_in,
         sources,
         jobs,
         migration,
@@ -258,16 +302,23 @@ def main(argv=None):
             if not args.no_sync:
                 import threading
 
-                from .linksync import run_and_log
+                from . import judgesync, linksync
 
                 def on_start(app):
-                    def note(line):
-                        app.sync_note = line
+                    notes = []
 
-                    app.sync_note = "Link sync is running in the background."
-                    threading.Thread(
-                        target=run_and_log, args=(settings,), kwargs={"say": note}, daemon=True
-                    ).start()
+                    def note(line):
+                        notes.append(line)
+                        app.sync_note = " ".join(notes)
+
+                    def both():
+                        # One thread, verdicts first: two writers would fight over the database.
+                        judgesync.run_and_log(settings, say=note)
+                        app.sync_note = " ".join(notes) + " Link sync is running."
+                        linksync.run_and_log(settings, say=note)
+
+                    app.sync_note = "Verdict and link sync are running in the background."
+                    threading.Thread(target=both, daemon=True).start()
 
             serve(settings.database, settings.matching, args.host, args.port, on_start=on_start)
             return 0
@@ -283,6 +334,39 @@ def main(argv=None):
                     f"; bundled {', '.join(bundle_tool(args.bundle_dir))} into {args.bundle_dir}"
                 )
             print(note)
+            return 0
+        if args.command == "judging-export":
+            result = export_batch(
+                settings.database,
+                settings.matching,
+                args.repo,
+                count=args.count,
+                chunks=args.chunks,
+                judgments_dir=args.judgments_dir,
+            )
+            print(json.dumps(result, indent=2, default=str))
+            return 0
+        if args.command == "judging-import":
+            report = import_verdicts(
+                settings.database, settings.matching, args.repo, apply=args.apply
+            )
+            print(render_cloud_import(report))
+            return 0
+        if args.command == "judging-plan":
+            from datetime import date
+
+            result = write_plan(settings.database, args.dir, today=date.today().isoformat())
+            print(f"Wrote {result['file']}")
+            print(json.dumps({"counts": result["counts"], "tiers": result["tiers"]}, indent=2))
+            return 0
+        if args.command == "backups-prune":
+            report = prune_backups(
+                settings.database.parent / "backups",
+                apply=args.apply,
+                keep_days=args.keep_days,
+                keep_newest=args.keep_newest,
+            )
+            print(render_backups(report))
             return 0
         if args.command == "link-import":
             report = import_results(settings, args.paths, apply=args.apply)
@@ -359,7 +443,13 @@ def main(argv=None):
                     elif args.action == "judge-export":
                         if args.job_id is None:
                             raise ValueError("match judge-export requires --job-id")
-                        output = export_packet(store, settings.matching, args.job_id, args.output)
+                        output = export_packet(
+                            store,
+                            settings.matching,
+                            args.job_id,
+                            args.output,
+                            include_profile=not args.no_profile,
+                        )
                     elif args.action == "judge-import":
                         if args.file is None:
                             raise ValueError("match judge-import requires --file")

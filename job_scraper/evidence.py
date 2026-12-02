@@ -921,6 +921,7 @@ def resolve_job_requirements(
     *,
     experience_months: int | None = None,
     preferred_segments: frozenset[str] = frozenset(),
+    allow_unscored: bool = False,
 ) -> list[dict]:
     """Validate job claims, then select all candidate evidence locally.
 
@@ -1142,9 +1143,9 @@ def resolve_job_requirements(
     covered = {item["job_evidence_id"] for item in output if item["kind"] == "exp"}
     if required_year_segments - covered:
         raise EvidenceError("coverage_validation", "findings", "missing_experience_requirement")
-    if not any(item["kind"] in {"req", "pref"} for item in output):
+    if not allow_unscored and not any(item["kind"] in {"req", "pref"} for item in output):
         raise EvidenceError("coverage_validation", "findings", "missing_skill_requirements")
-    if not any(item["kind"] == "duty" for item in output):
+    if not allow_unscored and not any(item["kind"] == "duty" for item in output):
         raise EvidenceError("coverage_validation", "findings", "missing_responsibilities")
     in_requirements = False
     explicit_segments = set()

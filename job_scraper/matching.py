@@ -389,7 +389,9 @@ def _scored_items(items: list[dict], inventory) -> tuple[dict[str, list[dict]], 
     return components, excluded
 
 
-def score_resolved(items: list[dict], config: MatchingConfig, inventory=None) -> dict:
+def score_resolved(
+    items: list[dict], config: MatchingConfig, inventory=None, *, allow_unscored: bool = False
+) -> dict:
     """Deterministic technical-evidence fit, normalized over applicable categories.
 
     `score` is earned points divided by the weight of applicable categories. A
@@ -404,10 +406,11 @@ def score_resolved(items: list[dict], config: MatchingConfig, inventory=None) ->
     # The resolver checks direct job quotations, required skill and duty presence,
     # and every explicit numerical experience segment. Candidate gaps are scores,
     # not missing extraction. A posting need not specify years or preferences.
-    if (
+    unscored = (
         not any(x["kind"] == "req" for x in components["required_skills"])
         or not components["role_alignment"]
-    ):
+    )
+    if unscored and not allow_unscored:
         raise EvidenceError("coverage_validation", "findings", "incomplete_job_requirements")
     preferred_stated = any(
         item.section == "preferred" and not item.heading for item in inventory or []
@@ -444,13 +447,20 @@ def score_resolved(items: list[dict], config: MatchingConfig, inventory=None) ->
             "weight": weights[name],
             "points": float(points),
         }
-    if applicable == 0:
+    if applicable == 0 and not unscored:
         raise EvidenceError("coverage_validation", "weights", "no_applicable_weight")
-    score = _percent(earned / applicable)
-    coverage = _percent(determined / applicable)
-    ceiling = _percent(possible / applicable)
+    if unscored:
+        # The posting states no scorable requirements or duties: there is nothing to score, so
+        # the job gets no fit score and can never be Eligible on a score (see decision.py).
+        score, coverage, ceiling = 0, 0, 100
+    else:
+        score = _percent(earned / applicable)
+        coverage = _percent(determined / applicable)
+        ceiling = _percent(possible / applicable)
     level = "high" if coverage >= 75 else "medium" if coverage >= 50 else "low"
-    if score >= HIGH_SCORE:
+    if unscored:
+        interpretation = "unscored_no_stated_requirements"
+    elif score >= HIGH_SCORE:
         interpretation = (
             "high_score_strong_evidence" if coverage >= 75 else "high_score_limited_evidence"
         )
@@ -459,6 +469,7 @@ def score_resolved(items: list[dict], config: MatchingConfig, inventory=None) ->
             "low_score_confirmed_gaps" if coverage >= 75 else "low_score_unresolved_evidence"
         )
     return {
+        "unscored": unscored,
         "score": score,
         "raw_score": int(raw.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
         "applicable_weight": int(applicable),
@@ -607,10 +618,11 @@ def _relevant(job: dict, classification: dict) -> bool:
 
 def candidates(store, *, include_history=False, job_id=None) -> list[dict]:
     screened = {
-        row["job_id"]: row for row in inspect_results(store, include_history=include_history)
+        row["job_id"]: row
+        for row in inspect_results(store, include_history=include_history, job_id=job_id)
     }
     output = []
-    for job in store.list_jobs(include_history):
+    for job in store.list_jobs(include_history, job_id=job_id):
         if job.get("is_listed") != 1:
             continue
         if job_id is not None and job["id"] != job_id:
@@ -682,7 +694,9 @@ def _rule_hash(config: MatchingConfig, *, scoring=None, evidence=None) -> str:
     ).hexdigest()
 
 
-def _assessment(classifications, inventory, profile_segments, profile, catalog, config) -> dict:
+def _assessment(
+    classifications, inventory, profile_segments, profile, catalog, config, *, allow_unscored=False
+) -> dict:
     """Production evidence resolution and scoring for validated item classifications."""
     normalizations: list[dict] = []
     resolved = resolve_classifications(
@@ -693,9 +707,10 @@ def _assessment(classifications, inventory, profile_segments, profile, catalog, 
         catalog,
         experience_months=profile.experience_months,
         notes=normalizations,
+        allow_unscored=allow_unscored,
     )
     return {
-        **score_resolved(resolved, config, inventory),
+        **score_resolved(resolved, config, inventory, allow_unscored=allow_unscored),
         "signals": _signals_from_resolved(resolved).model_dump(),
         "referenced_findings": resolved,
         "requirement_classifications": [item.model_dump() for item in classifications.items],

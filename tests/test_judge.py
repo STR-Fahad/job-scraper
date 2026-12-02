@@ -6,6 +6,7 @@ the verdict file a Claude session would write.
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 
@@ -860,3 +861,201 @@ def test_a_short_location_can_be_quoted_in_part(store, tmp_path):
         if entry["requirement_id"] != "L001" and entry["job_quote"] == "Python":
             entry["job_quote"] = "Pyt"
     assert "job_quote_not_in_item" in _reasons(store, _write(tmp_path, short_desc, "c.json"))
+
+
+# ---- a packet without the CV (the CV is read once from a shared file) --------------------------
+
+
+def test_a_packet_without_the_profile_is_smaller_and_points_to_one_profile_file(store, tmp_path):
+    ids = _world(store, a=DESCRIPTION, b=DESCRIPTION.replace("Python", "Python 3"))
+    full_path = tmp_path / "full.packet.json"
+    export_packet(store, CONFIG, ids["a"], full_path)
+    lean_path = tmp_path / "lean-a.packet.json"
+    summary = export_packet(store, CONFIG, ids["a"], lean_path, include_profile=False)
+    full, lean = [json.loads(p.read_text(encoding="utf-8")) for p in (full_path, lean_path)]
+    assert lean_path.stat().st_size < full_path.stat().st_size
+    assert "segments" not in lean["profile"] and "skills" not in lean["profile"]
+    profile_file = Path(summary["profile_file"])
+    shared = json.loads(profile_file.read_text(encoding="utf-8"))
+    assert shared["segments"] == full["profile"]["segments"]
+    assert shared["skills"] == full["profile"]["skills"]
+    assert lean["profile"]["segments_and_skills_in_file"] == profile_file.name
+    # same requirement items and template; a second job reuses the one profile file
+    assert lean["requirements"] == full["requirements"]
+    assert lean["verdict_template"] == full["verdict_template"]
+    again = export_packet(
+        store, CONFIG, ids["b"], tmp_path / "lean-b.packet.json", include_profile=False
+    )
+    assert again["profile_file"] == summary["profile_file"]
+    assert export_packet(store, CONFIG, ids["a"], full_path)["profile_file"] is None
+
+
+def test_a_verdict_made_from_a_lean_packet_imports_like_any_other(store, tmp_path):
+    ids = _world(store, a=DESCRIPTION)
+    lean = tmp_path / "lean.packet.json"
+    export_packet(store, CONFIG, ids["a"], lean, include_profile=False)
+    full_packet = _packet(store, ids["a"], tmp_path)
+    done = import_judgment(store, CONFIG, _write(tmp_path, _verdict(full_packet)))
+    assert done["saved"]
+
+
+# ---- postings that state nothing to score are saved without a score and never Eligible ---------
+
+PROSE_ONLY = (
+    "We are a friendly company building software for logistics.\n"
+    "Our team loves coffee, music and board games.\n"
+    "Come and grow with us. Everyone is welcome."
+)
+
+
+def _prose_verdict(packet, decision="UNVERIFIED", **overall):
+    data = _verdict(packet, decision="UNVERIFIED")
+    data["requirements"] = [
+        {
+            "requirement_id": r["id"],
+            "kinds": ["nonreq"],
+            "verdict": "not_applicable",
+            "job_quote": "",
+            "cv_evidence": [],
+            "note": "",
+        }
+        for r in packet["requirements"]
+    ]
+    data["overall"] = {
+        "decision": decision,
+        "reason_codes": ["no_stated_requirements"],
+        "summary": "The posting states no requirements or duties to assess.",
+        "blocking_requirement_ids": [],
+        **overall,
+    }
+    return data
+
+
+def test_a_posting_with_nothing_to_score_saves_unverified_without_a_score(store, tmp_path):
+    ids = _world(store, prose=PROSE_ONLY)
+    packet = _packet(store, ids["prose"], tmp_path)
+    done = import_judgment(store, CONFIG, _write(tmp_path, _prose_verdict(packet)))
+    assert done["saved"] and done["suggested_decision"] == "UNVERIFIED"
+    saved = json.loads(
+        store.db.execute("SELECT result FROM ai_assessments ORDER BY id DESC").fetchone()[0]
+    )
+    assert saved["unscored"] is True and saved["score"] == 0
+    assert saved["confidence"]["interpretation"] == "unscored_no_stated_requirements"
+    row = next(r for r in ranking.build(store, CONFIG) if r["job_id"] == ids["prose"])
+    assert row["technical"]["unscored"] is True
+    assert row["final"]["status"] == "UNVERIFIED"
+
+
+def test_an_eligible_verdict_for_a_posting_with_nothing_to_score_is_refused(store, tmp_path):
+    ids = _world(store, prose=PROSE_ONLY)
+    packet = _packet(store, ids["prose"], tmp_path)
+    verdict = _prose_verdict(packet, decision="ELIGIBLE")
+    reasons = _reasons(store, _write(tmp_path, verdict))
+    assert "so_not_eligible" in reasons
+
+
+def test_a_normal_posting_is_still_scored_and_not_marked_unscored(store, tmp_path):
+    ids = _world(store, a=DESCRIPTION)
+    packet = _packet(store, ids["a"], tmp_path)
+    import_judgment(store, CONFIG, _write(tmp_path, _verdict(packet)))
+    saved = json.loads(
+        store.db.execute("SELECT result FROM ai_assessments ORDER BY id DESC").fetchone()[0]
+    )
+    assert saved["unscored"] is False and saved["score"] > 0
+
+
+def test_the_decision_never_turns_an_unscored_job_eligible():
+    from job_scraper import decision
+
+    technical = {
+        "unscored": True,
+        "score": 0,
+        "score_ceiling": 100,
+        "evidence_coverage": 0,
+    }
+    assert decision._by_score(technical)[0] == "UNVERIFIED"
+
+
+# ---- every bad line is reported at once ---------------------------------------------------------
+
+RESTRICTION_LINES = (
+    "We provide work permit support for new joiners.\n"
+    "Visa sponsorship is available for the right people.\n"
+    "Build Python APIs for our customers.\n"
+    "Our team will review each application within a week."
+)
+
+
+def test_all_discarded_restriction_lines_are_reported_in_one_rejection(store, tmp_path):
+    ids = _world(store, r=RESTRICTION_LINES)
+    packet = _packet(store, ids["r"], tmp_path)
+    verdict = _prose_verdict(packet)
+    reasons = _reasons(store, _write(tmp_path, verdict))
+    flagged = reasons.count("restriction_discarded")
+    assert flagged >= 2, reasons  # more than one line named in a single attempt
+    named = {part.split(":")[0].strip() for part in reasons.split("|") if "restriction" in part}
+    assert len(named) == flagged  # each flagged line has its own id
+
+
+def test_a_single_bad_line_is_still_reported_the_same_way(store, tmp_path):
+    ids = _world(store, a=DESCRIPTION)
+    packet = _packet(store, ids["a"], tmp_path)
+    verdict = _verdict(packet)
+    verdict["requirements"].append(dict(verdict["requirements"][0]))  # a duplicate id
+    reasons = _reasons(store, _write(tmp_path, verdict))
+    assert "duplicate" in reasons or "classification_invalid" in reasons
+
+
+# ---- the offline checker gives the same answers as the importer ---------------------------------
+
+
+def _offline_files(store, job_id, tmp_path):
+    job = judge.job_data(store, CONFIG, job_id)
+    profile = judge.profile_data(store)
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    (tmp_path / "profile.json").write_text(json.dumps(profile), encoding="utf-8")
+    return (
+        json.loads((tmp_path / "job.json").read_text(encoding="utf-8")),
+        json.loads((tmp_path / "profile.json").read_text(encoding="utf-8")),
+    )
+
+
+def test_the_offline_checker_accepts_what_the_importer_accepts_with_the_same_result(
+    store, tmp_path
+):
+    ids = _world(store, a=DESCRIPTION)
+    packet = _packet(store, ids["a"], tmp_path)
+    path = _write(tmp_path, _verdict(packet))
+    job, profile = _offline_files(store, ids["a"], tmp_path)
+    _, online, _ = judge.validate(store, CONFIG, path)
+    _, offline, _ = judge.check_offline(job, profile, path, CONFIG)
+    assert offline["score"] == online["score"]
+    assert offline["referenced_findings"] == online["referenced_findings"]
+    assert offline["confidence"] == online["confidence"]
+
+
+def test_the_offline_checker_refuses_what_the_importer_refuses_with_the_same_reasons(
+    store, tmp_path
+):
+    ids = _world(store, a=DESCRIPTION)
+    packet = _packet(store, ids["a"], tmp_path)
+    bad = _verdict(packet)
+    bad["requirements"][0]["job_quote"] = "text that is not in the posting at all"
+    bad["requirements"][0]["verdict"] = "met"
+    path = _write(tmp_path, bad)
+    job, profile = _offline_files(store, ids["a"], tmp_path)
+    with pytest.raises(JudgmentError) as online:
+        judge.validate(store, CONFIG, path)
+    with pytest.raises(JudgmentError) as offline:
+        judge.check_offline(job, profile, path, CONFIG)
+    assert online.value.reasons == offline.value.reasons
+
+
+def test_the_offline_checker_refuses_a_verdict_for_another_job_or_text(store, tmp_path):
+    ids = _world(store, a=DESCRIPTION, b=DESCRIPTION.replace("Python", "Python 3"))
+    packet = _packet(store, ids["a"], tmp_path)
+    path = _write(tmp_path, _verdict(packet))
+    job_b, profile = _offline_files(store, ids["b"], tmp_path)
+    with pytest.raises(JudgmentError) as other:
+        judge.check_offline(job_b, profile, path, CONFIG)
+    assert "job_id_mismatch" in " ".join(other.value.reasons)

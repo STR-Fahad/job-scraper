@@ -279,6 +279,14 @@ def _decide(row: dict) -> dict | None:
             "hard_blocker",
         )
     status, code, detail = _by_score(technical)
+    if technical.get("unscored") and status == "ELIGIBLE":
+        # Nothing was scorable, so no score can make a job Eligible (the importer also refuses an
+        # Eligible verdict for such a posting).
+        status, code, detail = (
+            "UNVERIFIED",
+            "unscored_no_stated_requirements",
+            "The posting states no scorable requirements or duties.",
+        )
     judgment = row.get("judgment")
     if not judgment:
         return _result(status, code, detail, row)
@@ -324,7 +332,7 @@ def _decide(row: dict) -> dict | None:
             "session_judgment",
         )
     policy = _policy(row, judgment, status, why)
-    if policy:
+    if policy and not (technical.get("unscored") and policy["status"] == "ELIGIBLE"):
         return policy
     if status == "INELIGIBLE":
         return _result(status, code, detail, row, "session_judgment")

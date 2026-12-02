@@ -199,9 +199,9 @@ def process_jobs(store):
 def inspect_results(store, *, status=None, category=None, job_id=None, include_history=False):
     ensure_schema(store)
     # Reuse the existing lifecycle/visibility policy. Never revive closed/unlisted jobs.
-    visible = {r["id"]: r for r in store.list_jobs(include_history)}
+    visible = {r["id"]: r for r in store.list_jobs(include_history, job_id=job_id)}
     output = []
-    for identity, fingerprint, _ in snapshots(store):
+    for identity, fingerprint, _ in snapshots(store, job_id):
         if identity not in visible or (job_id is not None and job_id != identity):
             continue
         row = store.db.execute(

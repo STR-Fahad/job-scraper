@@ -113,6 +113,7 @@ def _technical(result) -> dict:
     breakdown, confidence = result["breakdown"], result["confidence"]
     scored = sum(part["total"] for part in breakdown.values())
     return {
+        "unscored": bool(result.get("unscored")),
         "score": result["score"],
         "raw_score": result["raw_score"],
         "applicable_weight": result["applicable_weight"],

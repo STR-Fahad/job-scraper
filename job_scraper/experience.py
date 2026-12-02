@@ -59,6 +59,17 @@ COMMITMENT_AFTER = re.compile(
 TIME_WINDOW_BEFORE = re.compile(
     r"\bthe\s+(?:last|past|previous|preceding|next|coming|following)\s*$", re.I
 )
+# Company or people history, not a requirement: "Clay spent 18 years at Google", "She worked 12 years
+# at Meta". Only a named or third-person subject counts; "You have spent 3 years ..." is a requirement.
+HISTORY_BEFORE = re.compile(
+    r"(?<![\w'])(?!(?:You|We|They|I|Candidates?|Applicants?)\b)(?:[A-Z][a-z]+|He|She)\s+"
+    r"(?:has\s+|have\s+|had\s+)?(?:spent|worked|served|led|ran|built)\s+"
+    r"(?:(?:over|more\s+than|about|around|nearly|almost)\s+)?$"
+)
+# "2 years after the program ends", "a report that lands 3 years later": a gap in time, not experience
+# (only when the sentence states no experience: "5 years of experience after your degree" stays).
+GAP_AFTER = re.compile(r"^\W*(?:after|later|before|earlier)\b", re.I)
+SCHEDULE_BEFORE = re.compile(r"\b(?:after|every|per|each)\s+$", re.I)
 MAXIMUM = re.compile(r"\b(?:at most|up to|maximum(?: of)?|no more than|under|less than)\s*$", re.I)
 PREFERRED = re.compile(
     r"\b(?:preferred|nice[- ]to[- ]have|desirable|bonus|ideally|a plus|not required|optional)\b",
@@ -157,7 +168,14 @@ def parse_requirement(text: str) -> Requirement | None:
             after, before = text[hit.end() :], text[: hit.start("low")]
             if UNRELATED_AFTER.search(after) or COMMITMENT_AFTER.search(after):
                 continue
-            if TIME_WINDOW_BEFORE.search(before):
+            if TIME_WINDOW_BEFORE.search(before) or HISTORY_BEFORE.search(before):
+                continue
+            # Only the words after the quantity count: "2.5 years after launch" in a posting that
+            # mentions "industry" elsewhere is still company history.
+            if GAP_AFTER.search(after) and not EXPERIENCE_WORDS.search(after):
+                continue
+            # "a sabbatical after 4 years", "a raise every 2 years": a benefit or tenure schedule.
+            if SCHEDULE_BEFORE.search(before) and not EXPERIENCE_WORDS.search(after):
                 continue
             # Word and bracket forms ("five years", "[3+] years") need experience wording and
             # no time-frame wording, like month quantities; plain digit years keep their rule.
