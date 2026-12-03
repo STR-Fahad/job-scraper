@@ -371,3 +371,14 @@ def test_new_rss_collectors_refuse_dtd_feeds(source, make_collector):
     collector, _, _ = make_collector(source, handler=lambda request: httpx.Response(200, text=bad))
     with pytest.raises(CollectionError, match="DTD"):
         list(collector.collect())
+
+
+def test_rss_feeds_with_a_bare_ampersand_still_parse(make_collector):
+    feed = FEED.replace(
+        "<author>Acme</author>",
+        '<author>Acme</author><enclosure url="https://img.test/a?s=200&v=4" length="0"/>',
+    )
+    collector, _, _ = make_collector(
+        "realworkfromanywhere", handler=lambda request: httpx.Response(200, text=feed)
+    )
+    assert [j.title for j in collector.collect()] == ["Python Engineer"]

@@ -61,3 +61,26 @@ def test_run_and_log_writes_one_json_line(tmp_path):
     log = Path(settings.database).parent / judgesync.LOG_NAME
     assert json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["skipped"]
     assert said and said[0].startswith("Verdict sync skipped")
+
+
+def test_the_sync_uses_the_cache_next_to_the_database_and_logs_what_it_skipped(
+    tmp_path, monkeypatch
+):
+    settings = _settings(tmp_path)
+    (tmp_path / "work" / "judging-repo" / ".git").mkdir(parents=True)
+    monkeypatch.setattr(judgesync, "_pull", lambda r: "up to date")
+    seen = {}
+
+    def fake_import(database, config, path, **kwargs):
+        seen.update(kwargs)
+        return {"accepted": [5], "rejected": {}, "skipped": [1, 2, 3], "cached": 3}
+
+    monkeypatch.setattr(judgesync, "import_verdicts", fake_import)
+    report = judgesync.sync_verdicts(settings)
+    assert seen["cache_path"] == tmp_path / "data" / "verdict_sync_cache.json"
+    assert report["import"] == {
+        "accepted": 1,
+        "rejected": {},
+        "already_saved": 3,
+        "not_rechecked": 3,
+    }

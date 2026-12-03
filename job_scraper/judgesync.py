@@ -17,6 +17,7 @@ from .judgecloud import import_verdicts
 
 GIT_TIMEOUT = 180
 LOG_NAME = "judge_sync.log"
+CACHE_NAME = "verdict_sync_cache.json"
 LOCK_ATTEMPTS = 8
 LOCK_WAIT = 15
 
@@ -46,7 +47,7 @@ def _pull(repo) -> str:
     return "up to date" if "Already up to date" in done.stdout else "pulled"
 
 
-def _import(settings, repo) -> dict:
+def _import(settings, repo, progress=None) -> dict:
     report = import_verdicts(
         settings.database,
         settings.matching,
@@ -54,12 +55,19 @@ def _import(settings, repo) -> dict:
         apply=True,
         attempts=LOCK_ATTEMPTS,
         wait=LOCK_WAIT,
+        progress=(lambda done, total: progress("Verdict sync: checking verdicts", done, total))
+        if progress
+        else None,
+        cache_path=Path(settings.database).parent / CACHE_NAME,
     )
-    return {
+    result = {
         "accepted": len(report["accepted"]),
         "rejected": {str(job): why for job, why in report["rejected"].items()},
         "already_saved": len(report["skipped"]),
     }
+    if report.get("cached"):
+        result["not_rechecked"] = report["cached"]  # unchanged since the last sync
+    return result
 
 
 def _step(report, name, action):
@@ -70,15 +78,17 @@ def _step(report, name, action):
         report[name] = f"failed: {type(exc).__name__}: {str(exc)[:160]}"
 
 
-def sync_verdicts(settings, *, repo=None, now=None) -> dict:
+def sync_verdicts(settings, *, repo=None, now=None, progress=None) -> dict:
     """Pull the judging repo and save its accepted verdicts. Returns what each step did."""
     now = now or datetime.now(UTC)
     repo = repo or judging_repo(settings.database)
     if repo is None:
         return {"skipped": "no judging repo (work/judging-repo)", "at": now.isoformat()}
     report = {"at": now.isoformat()}
+    if progress:
+        progress("Verdict sync: pulling the judging repo")
     _step(report, "pull", lambda: _pull(repo))
-    _step(report, "import", lambda: _import(settings, repo))
+    _step(report, "import", lambda: _import(settings, repo, progress))
     return report
 
 
@@ -97,9 +107,9 @@ def summary(report) -> str:
     return line + "." + (" Problems: " + "; ".join(failed) if failed else "")
 
 
-def run_and_log(settings, *, repo=None, say=print) -> dict:
+def run_and_log(settings, *, repo=None, say=print, progress=None) -> dict:
     """Run the sync, write one log line and tell `say` the one-line result."""
-    report = sync_verdicts(settings, repo=repo)
+    report = sync_verdicts(settings, repo=repo, progress=progress)
     line = summary(report)
     log = Path(settings.database).parent / LOG_NAME
     try:

@@ -50,6 +50,7 @@ font-size:.78rem;font-weight:600;white-space:nowrap}
 .notice{border-radius:8px;padding:10px 14px;margin-bottom:14px}.notice.ok{background:var(--okbg);color:var(--ok)}
 .notice.err{background:var(--badbg);color:var(--bad)}.notice.info{background:var(--infobg);color:var(--info)}
 .notice.warn{background:var(--warnbg);color:var(--warn)}
+.syncbox progress{display:block;width:100%;height:10px;margin:8px 0 4px}
 form.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px}
 label{display:flex;flex-direction:column;font-size:.8rem;color:var(--mute);gap:2px}
 input,select,textarea,button{font:inherit;padding:6px 8px;border:1px solid var(--line);
@@ -261,7 +262,37 @@ def query(params: dict, **changes) -> str:
     return urlencode({k: v for k, v in merged.items() if v not in (None, "")})
 
 
-def layout(title, active, body, *, notice=None, error=None, banner=None, narrow=False) -> str:
+def sync_box(state, *, link=True) -> str:
+    """The live start-up sync box (empty when no sync is running); `state` is SyncStatus.snapshot()."""
+    if not state or not state.get("running"):
+        return ""
+    done, total = state.get("done"), state.get("total")
+    counted = isinstance(done, int) and isinstance(total, int) and total > 0
+    detail = f" — {done} of {total}" if counted else ""
+    bar = f'<progress value="{done}" max="{total}"></progress>' if counted else ""
+    elapsed = int(state.get("elapsed") or 0)
+    running = f"{elapsed // 60}:{elapsed % 60:02d}"
+    watch = ' <a href="/sync">Watch live</a>' if link else ""
+    return (
+        '<div class="notice info syncbox"><b>Syncing in the background</b> · '
+        f"{e(state.get('label') or 'starting')}{e(detail)}{bar}"
+        f'<div class="mute">Running for {running}. The database is locked to other commands '
+        f"until it finishes.{watch}</div></div>"
+    )
+
+
+def layout(
+    title,
+    active,
+    body,
+    *,
+    notice=None,
+    error=None,
+    banner=None,
+    narrow=False,
+    status_html="",
+    refresh=None,
+) -> str:
     def link(key, href, label):
         return f'<a href="{href}"{" class=on" if key == active else ""}>{e(label)}</a>'
 
@@ -272,7 +303,7 @@ def layout(title, active, body, *, notice=None, error=None, banner=None, narrow=
         + "".join(link(*item) for item in NAV_MORE)
         + "</nav></details>"
     )
-    notes = ""
+    notes = status_html or ""
     if banner:
         notes += f'<div class="notice warn">{e(banner)}</div>'
     if notice:
@@ -283,7 +314,8 @@ def layout(title, active, body, *, notice=None, error=None, banner=None, narrow=
         "<!doctype html><html lang=en><head><meta charset=utf-8>"
         '<meta name=viewport content="width=device-width,initial-scale=1">'
         "<meta name=referrer content=same-origin>"
-        f"<title>{e(title)} · Job Scraper</title><style>{CSS}</style></head><body>"
+        + (f'<meta http-equiv=refresh content="{int(refresh)}">' if refresh else "")
+        + f"<title>{e(title)} · Job Scraper</title><style>{CSS}</style></head><body>"
         f"<header><b>Job Scraper</b>{nav}{more}</header>"
         f"<main{' class=narrow' if narrow else ''}>{notes}<h1>{e(title)}</h1>{body}</main>"
         "</body></html>"

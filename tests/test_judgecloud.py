@@ -166,3 +166,161 @@ def test_import_replace_saves_a_new_revision_only_for_the_named_jobs(tmp_path):
     with closing(sqlite3.connect(database)) as db:
         models = [r[0] for r in db.execute("SELECT model FROM ai_assessments ORDER BY id")]
     assert len(models) == 2 and models[1].endswith("-2")  # the old row stays
+
+
+def test_import_reports_progress_before_each_verdict_and_once_at_the_end(tmp_path):
+    database, ids, repo, judgments = _setup(tmp_path)
+    judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)
+    job_id = ids["one"]
+    (repo / "verdicts").mkdir()
+    verdict = _verdict(_full_packet(repo, job_id))
+    verdict["job_id"] = job_id
+    (repo / "verdicts" / f"{job_id}.json").write_text(json.dumps(verdict), encoding="utf-8")
+    seen = []
+    judgecloud.import_verdicts(
+        database, CONFIG, repo, apply=True, progress=lambda done, total: seen.append((done, total))
+    )
+    assert seen == [(0, 1), (1, 1)]
+    seen.clear()  # with no verdict files there is only the final call
+    (repo / "verdicts" / f"{job_id}.json").unlink()
+    judgecloud.import_verdicts(
+        database, CONFIG, repo, progress=lambda done, total: seen.append((done, total))
+    )
+    assert seen == [(0, 0)]
+
+
+def _good_and_bad(tmp_path):
+    """A repo with a good verdict (job `one`) and a bad one (job `two`), plus the cache file."""
+    database, ids, repo, judgments = _setup(tmp_path)
+    judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)
+    (repo / "verdicts").mkdir()
+    good_id, bad_id = ids["one"], ids["two"]
+    good = _verdict(_full_packet(repo, good_id))
+    good["job_id"] = good_id
+    (repo / "verdicts" / f"{good_id}.json").write_text(json.dumps(good), encoding="utf-8")
+    bad = _verdict(_full_packet(repo, bad_id))
+    bad["job_id"] = bad_id
+    bad["requirements"][0]["verdict"] = "met"
+    bad["requirements"][0]["job_quote"] = "words that are not in the posting"
+    (repo / "verdicts" / f"{bad_id}.json").write_text(json.dumps(bad), encoding="utf-8")
+    return database, repo, good_id, bad_id, tmp_path / "data" / "verdict_sync_cache.json"
+
+
+def _spy(monkeypatch):
+    """Count how often the importer does the expensive per-job check."""
+    calls = []
+    original = judgecloud.judge._context
+
+    def counting(store, config, job_id):
+        calls.append(job_id)
+        return original(store, config, job_id)
+
+    monkeypatch.setattr(judgecloud.judge, "_context", counting)
+    return calls
+
+
+def test_unchanged_verdicts_are_not_rechecked_on_the_next_sync(tmp_path, monkeypatch):
+    database, repo, good_id, bad_id, cache = _good_and_bad(tmp_path)
+    first = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    assert first["accepted"] == [good_id] and list(first["rejected"]) == [bad_id]
+    assert "cached" not in first and cache.exists()
+    calls = _spy(monkeypatch)
+    second = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    assert calls == [] and second["cached"] == 2
+    assert second["skipped"] == [good_id] and second["accepted"] == []
+    assert second["rejected"] == first["rejected"]  # a cached rejection is still reported
+
+
+def test_without_a_cache_every_verdict_is_checked_every_time(tmp_path, monkeypatch):
+    database, repo, good_id, bad_id, _ = _good_and_bad(tmp_path)
+    judgecloud.import_verdicts(database, CONFIG, repo, apply=True)
+    calls = _spy(monkeypatch)
+    again = judgecloud.import_verdicts(database, CONFIG, repo, apply=True)
+    assert set(calls) == {good_id, bad_id} and "cached" not in again
+
+
+def test_a_changed_job_text_is_rechecked(tmp_path, monkeypatch):
+    database, repo, good_id, bad_id, cache = _good_and_bad(tmp_path)
+    judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    with closing(sqlite3.connect(database)) as db:
+        payload = json.loads(
+            db.execute("SELECT payload FROM jobs WHERE id=?", (good_id,)).fetchone()[0]
+        )
+        payload["description"] += "\nA new line the judge never saw."
+        db.execute("UPDATE jobs SET payload=? WHERE id=?", (json.dumps(payload), good_id))
+        db.commit()
+    calls = _spy(monkeypatch)
+    second = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    assert set(calls) == {good_id} and second["cached"] == 1  # only the bad one stayed cached
+    assert good_id in second["rejected"]  # the verdict no longer matches the changed text
+
+
+def test_a_changed_verdict_file_is_rechecked(tmp_path, monkeypatch):
+    database, repo, good_id, bad_id, cache = _good_and_bad(tmp_path)
+    judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    path = repo / "verdicts" / f"{bad_id}.json"
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    calls = _spy(monkeypatch)
+    judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    assert set(calls) == {bad_id}
+
+
+def test_a_cache_made_for_other_rules_or_profile_is_ignored(tmp_path, monkeypatch):
+    database, repo, good_id, bad_id, cache = _good_and_bad(tmp_path)
+    judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    for field in ("rules", "profile"):
+        saved = json.loads(cache.read_text(encoding="utf-8"))
+        saved[field] = "something else"
+        cache.write_text(json.dumps(saved), encoding="utf-8")
+        calls = _spy(monkeypatch)
+        again = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+        assert set(calls) == {good_id, bad_id} and "cached" not in again
+        monkeypatch.undo()
+
+
+def test_a_cached_skip_is_not_trusted_when_the_saved_assessment_is_gone(tmp_path):
+    database, repo, good_id, bad_id, cache = _good_and_bad(tmp_path)
+    judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("DELETE FROM ai_assessments WHERE job_id=?", (good_id,))
+        db.commit()
+    again = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    assert again["accepted"] == [good_id]  # saved again, not skipped on the cache's word
+
+
+def test_replace_and_dry_run_do_not_use_or_fill_the_cache_for_accepted_verdicts(tmp_path):
+    database, repo, good_id, bad_id, cache = _good_and_bad(tmp_path)
+    dry = judgecloud.import_verdicts(database, CONFIG, repo, cache_path=cache)
+    assert dry["accepted"] == [good_id]
+    assert str(good_id) not in json.loads(cache.read_text(encoding="utf-8"))["entries"]
+    real = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    assert real["accepted"] == [good_id]  # the dry run left nothing cached to skip it
+    redo = judgecloud.import_verdicts(
+        database, CONFIG, repo, apply=True, cache_path=cache, replace=[good_id]
+    )
+    assert redo["accepted"] == [good_id]  # a re-judge always goes through the full check
+
+
+def test_cache_entries_expire_after_a_week(tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from job_scraper.verdictcache import VerdictCache
+
+    path = tmp_path / "cache.json"
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    cache = VerdictCache(path, "rules", "profile", now=start)
+    cache.put(7, "f", "j", "skipped", fingerprint="x")
+    cache.save()
+    soon = VerdictCache(path, "rules", "profile", now=start + timedelta(days=6))
+    assert soon.get(7, "f", "j")["outcome"] == "skipped"
+    assert soon.get(7, "f", "other job text") is None and soon.get(7, "other file", "j") is None
+    late = VerdictCache(path, "rules", "profile", now=start + timedelta(days=8))
+    assert late.get(7, "f", "j") is None
+    assert VerdictCache(path, "new rules", "profile", now=start).get(7, "f", "j") is None
+
+
+def test_a_damaged_cache_file_is_ignored_not_fatal(tmp_path):
+    database, repo, good_id, bad_id, cache = _good_and_bad(tmp_path)
+    cache.write_text("{not json", encoding="utf-8")
+    done = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
+    assert done["accepted"] == [good_id]

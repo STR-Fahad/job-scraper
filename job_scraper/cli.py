@@ -321,9 +321,12 @@ def main(argv=None):
 
                     def both():
                         # One thread, verdicts first: two writers would fight over the database.
-                        judgesync.run_and_log(settings, say=note)
-                        app.sync_note = " ".join(notes) + " Link sync is running."
-                        linksync.run_and_log(settings, say=note)
+                        try:
+                            judgesync.run_and_log(settings, say=note, progress=app.sync.update)
+                            app.sync_note = " ".join(notes) + " Link sync is running."
+                            linksync.run_and_log(settings, say=note, progress=app.sync.update)
+                        finally:
+                            app.sync.finish()
 
                     app.sync_note = "Verdict and link sync are running in the background."
                     threading.Thread(target=both, daemon=True).start()

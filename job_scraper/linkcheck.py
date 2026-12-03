@@ -405,8 +405,11 @@ def check_links(
     store_factory=None,
     include_ineligible=False,
     only_unknown=False,
+    progress=None,
 ) -> dict:
-    """Check active job sources and report. Writes only with apply=True (after a backup)."""
+    """Check active job sources and report. Writes only with apply=True (after a backup).
+
+    `progress(done, total)`, when given, is called before each link and once at the end."""
     from .dashboard.data import connect_readonly
     from .storage import Store
 
@@ -434,7 +437,10 @@ def check_links(
                 only_unknown=only_unknown,
             )
             robots = Robots(http, interval)
-            for tier, job_id, key, row in candidates[:limit]:
+            batch = candidates[:limit]
+            for position, (tier, job_id, key, row) in enumerate(batch):
+                if progress:
+                    progress(position, len(batch))
                 check = check_one(http, robots, key[0], key[2], row["url"], interval)
                 earlier = _history(db, key)
                 closes = decide_close(earlier, check.verdict, now)
@@ -451,6 +457,8 @@ def check_links(
                         "closes": closes,
                     }
                 )
+            if progress:
+                progress(len(batch), len(batch))
     finally:
         if owned is not None:
             owned.close()

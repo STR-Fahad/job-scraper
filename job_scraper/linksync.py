@@ -60,8 +60,16 @@ def _import(settings, repo):
     return {"recorded": report["recorded"], **report["summary"]}
 
 
-def _recheck(settings):
-    totals = check_links(settings, apply=True, limit=RECHECK_LIMIT, only_unknown=True)["totals"]
+def _recheck(settings, progress=None):
+    totals = check_links(
+        settings,
+        apply=True,
+        limit=RECHECK_LIMIT,
+        only_unknown=True,
+        progress=(lambda done, total: progress("Link sync: re-checking unknown links", done, total))
+        if progress
+        else None,
+    )["totals"]
     return {key: totals.get(key, 0) for key in ("checked", "live", "removed_first_check", "closed")}
 
 
@@ -92,16 +100,24 @@ def _push_pending(repo) -> str:
     return "pushed an earlier export"
 
 
-def sync_links(settings, *, repo=None, now=None) -> dict:
+def sync_links(settings, *, repo=None, now=None, progress=None) -> dict:
     """Pull, import, re-check the unknowns, publish the export. Returns what each step did."""
     now = now or datetime.now(UTC)
     repo = repo or links_repo(settings.database)
     if repo is None:
         return {"skipped": "no links repo (work/links-repo)", "at": now.isoformat()}
     report = {"at": now.isoformat()}
+
+    def say(label):
+        if progress:
+            progress(label)
+
+    say("Link sync: pulling the links repo")
     _step(report, "pull", lambda: _pull(repo))
+    say("Link sync: importing the cloud checker's results")
     _step(report, "import", lambda: _import(settings, repo))
-    _step(report, "recheck_unknown", lambda: _recheck(settings))
+    _step(report, "recheck_unknown", lambda: _recheck(settings, progress))
+    say("Link sync: publishing the export")
     _step(report, "publish", lambda: _publish(settings, repo))
     return report
 
@@ -120,9 +136,9 @@ def summary(report) -> str:
     return line + (" Problems: " + "; ".join(failed) if failed else "")
 
 
-def run_and_log(settings, *, repo=None, say=print) -> dict:
+def run_and_log(settings, *, repo=None, say=print, progress=None) -> dict:
     """Run the sync, write one log line and tell `say` the one-line result."""
-    report = sync_links(settings, repo=repo)
+    report = sync_links(settings, repo=repo, progress=progress)
     line = summary(report)
     log = Path(settings.database).parent / LOG_NAME
     try:

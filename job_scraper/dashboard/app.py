@@ -17,6 +17,7 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 from .. import feedback, ranking, reviews, tracking
 from ..config import MatchingConfig
 from ..storage import Store
+from ..syncstatus import SyncStatus
 from . import data, focus, render
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -44,6 +45,7 @@ class Dashboard:
         self.csrf = secrets.token_urlsafe(24)
         self.cache = data.Cache(database, self.matching)
         self.sync_note = ""
+        self.sync = SyncStatus()
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
 
     # --- infrastructure ---------------------------------------------------------------
@@ -95,7 +97,8 @@ class Dashboard:
 
     # --- GET ------------------------------------------------------------------------------
 
-    def page(self, title, active, body, query, banner=None, narrow=False):
+    def page(self, title, active, body, query, banner=None, narrow=False, refresh=None):
+        state = self.sync.snapshot()
         return self.respond(
             render.layout(
                 title,
@@ -105,10 +108,29 @@ class Dashboard:
                 error=query.get("error"),
                 banner=banner,
                 narrow=narrow,
+                # The /sync page shows its own larger box, so the small one is left out there.
+                status_html="" if refresh else render.sync_box(state),
+                refresh=refresh,
             )
         )
 
+    def sync_page(self, query):
+        state = self.sync.snapshot()
+        if state["running"]:
+            body = render.sync_box(state, link=False) + (
+                '<p class="mute">This page reloads every 5 seconds. Other pages are unaffected; '
+                "the dashboard stays usable while the sync runs.</p>"
+            )
+        else:
+            note = render.e(self.sync_note or "No sync is running.")
+            body = f'<div class="notice ok">{note}</div>'
+        return self.page(
+            "Sync status", "sync", body, query, narrow=True, refresh=5 if state["running"] else None
+        )
+
     def get(self, path, query):
+        if path == "/sync":
+            return self.sync_page(query)
         snapshot, refreshing = self.cache.current()
         if snapshot is None:
             return self.error_page(

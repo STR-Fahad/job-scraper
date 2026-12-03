@@ -21,6 +21,7 @@ from . import judge
 from .judge import JudgmentError
 from .judgeplan import build_plan, logged_skips, planned_elsewhere
 from .storage import Store
+from .verdictcache import VerdictCache, sha256_text
 
 README = """# Cloud judging
 
@@ -267,12 +268,27 @@ def check_main(argv=None) -> int:
 
 
 def import_verdicts(
-    database, config, repo, *, apply=False, attempts=40, wait=15, replace=()
+    database,
+    config,
+    repo,
+    *,
+    apply=False,
+    attempts=40,
+    wait=15,
+    replace=(),
+    progress=None,
+    cache_path=None,
 ) -> dict:
     """Validate (and with `apply` save) every pushed verdict that is not already saved.
 
     `replace` lists job ids whose saved verdict a re-judge supersedes: they skip the "already
-    saved" check and are saved as a new revision (the old row stays)."""
+    saved" check and are saved as a new revision (the old row stays).
+
+    `progress(done, total)`, when given, is called before each verdict file and once at the end.
+
+    `cache_path`, when given, names a JSON file (see `verdictcache`) that lets a verdict whose
+    file, job text, profile and rules are unchanged since the last check be skipped without
+    re-validating it. Without it every verdict is checked, as the manual import does."""
     replace = {int(j) for j in replace}
     repo = Path(repo)
     for attempt in range(attempts):
@@ -290,41 +306,96 @@ def import_verdicts(
         "skipped": [],
     }
     rules = judge.judgment_rule_hash(config)
+    cached = 0
     with store:
-        for path in sorted((repo / "verdicts").glob("*.json")):
-            job_id = int(path.stem)
+        cache = None
+        if cache_path:
             try:
-                ctx = judge._context(store, config, job_id)
-            except JudgmentError as exc:
-                report["rejected"][job_id] = exc.reasons[0][:100]
-                continue
-            have = (
-                None
-                if job_id in replace
-                else store.db.execute(
-                    "SELECT 1 FROM ai_assessments WHERE job_id=? AND job_fingerprint=? AND "
-                    "profile_hash=? AND rule_hash=? AND model LIKE ? LIMIT 1",
-                    (
+                cache = VerdictCache(
+                    cache_path, rules, judge._approved_profile(store)["profile_hash"]
+                )
+            except Exception:  # no approved profile and the like: check everything the slow way
+                cache = None
+        files = sorted((repo / "verdicts").glob("*.json"))
+        try:
+            for position, path in enumerate(files):
+                if progress:
+                    progress(position, len(files))
+                job_id = int(path.stem)
+                keys = None
+                if cache is not None and job_id not in replace:
+                    row = store.db.execute(
+                        "SELECT payload FROM jobs WHERE id=?", (job_id,)
+                    ).fetchone()
+                    if row:
+                        keys = (sha256_text(path.read_bytes()), sha256_text(row[0]))
+                        entry = cache.get(job_id, *keys)
+                        if entry and entry["outcome"] == "rejected":
+                            report["rejected"][job_id] = entry.get("why", "")
+                            cached += 1
+                            continue
+                        if entry and _assessment_saved(
+                            store, job_id, entry.get("fingerprint"), cache.profile, rules
+                        ):
+                            report["skipped"].append(job_id)
+                            cached += 1
+                            continue
+                try:
+                    ctx = judge._context(store, config, job_id)
+                except JudgmentError as exc:
+                    report["rejected"][job_id] = exc.reasons[0][:100]
+                    if keys:
+                        cache.put(job_id, *keys, "rejected", why=report["rejected"][job_id])
+                    continue
+                have = (
+                    None
+                    if job_id in replace
+                    else _assessment_saved(
+                        store,
                         job_id,
                         ctx["fingerprint"],
                         ctx["approved"]["profile_hash"],
                         rules,
-                        judge.MODEL_PREFIX + "%",
-                    ),
-                ).fetchone()
-            )
-            if have:
-                report["skipped"].append(job_id)
-                continue
-            try:
-                if apply:
-                    judge.import_judgment(store, config, path)
-                else:
-                    judge.validate(store, config, path)
-                report["accepted"].append(job_id)
-            except JudgmentError as exc:
-                report["rejected"][job_id] = "; ".join(exc.reasons)[:200]
+                    )
+                )
+                if have:
+                    report["skipped"].append(job_id)
+                    if keys:
+                        cache.put(job_id, *keys, "skipped", fingerprint=ctx["fingerprint"])
+                    continue
+                try:
+                    if apply:
+                        judge.import_judgment(store, config, path)
+                    else:
+                        judge.validate(store, config, path)
+                    report["accepted"].append(job_id)
+                    if keys and apply:
+                        cache.put(job_id, *keys, "skipped", fingerprint=ctx["fingerprint"])
+                except JudgmentError as exc:
+                    report["rejected"][job_id] = "; ".join(exc.reasons)[:200]
+                    if keys:
+                        cache.put(job_id, *keys, "rejected", why=report["rejected"][job_id])
+        finally:
+            if cache is not None:
+                cache.save()
+        if progress:
+            progress(len(files), len(files))
+    if cached:
+        report["cached"] = cached
     return report
+
+
+def _assessment_saved(store, job_id, fingerprint, profile_hash, rules) -> bool:
+    """Is a judgment from the cloud judges already saved for exactly this job text and rules?"""
+    if not fingerprint:
+        return False
+    return bool(
+        store.db.execute(
+            "SELECT 1 FROM ai_assessments WHERE job_id=? AND job_fingerprint=? AND "
+            "profile_hash=? AND rule_hash=? AND model LIKE ? LIMIT 1",
+            (job_id, fingerprint, profile_hash, rules, judge.MODEL_PREFIX + "%"),
+        ).fetchone()
+    )
 
 
 def render_import(report) -> str:

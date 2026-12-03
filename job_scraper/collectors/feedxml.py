@@ -1,5 +1,6 @@
 """Shared safe RSS parsing for the feed collectors (untrusted XML: no DTDs, no entities)."""
 
+import re
 from xml.etree import ElementTree
 
 from ..http import CollectionError
@@ -7,13 +8,16 @@ from ..http import CollectionError
 # Feeds carry full job descriptions; this raised cap is still a hard bound per feed.
 MAX_FEED_BYTES = 4_000_000
 
+# A bare '&' (for example in an image URL's query string) makes a feed malformed XML.
+BARE_AMPERSAND = re.compile(r"&(?!(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#x[0-9A-Fa-f]+);)")
+
 
 def rss_items(text: str, label: str, fields: tuple[str, ...]) -> list[dict]:
     """Return one dict per <item> holding the named child elements as stripped text."""
     if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
         raise CollectionError(f"{label} feed contained a DTD; refused")
     try:
-        root = ElementTree.fromstring(text)
+        root = ElementTree.fromstring(BARE_AMPERSAND.sub("&amp;", text))
     except ElementTree.ParseError as exc:
         raise CollectionError(f"Invalid XML from {label}") from exc
     items = []
