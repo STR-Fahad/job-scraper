@@ -73,14 +73,31 @@ source = "jobicy"
 
 [[sources]]
 source = "remoteok"
-enabled = false  # stopped on the user's instruction 2026-11-24
+enabled = true  # stopped 2026-11-24, re-enabled on the user's instruction 2026-12-03
 
 [[sources]]
 source = "workingnomads"
 
 [[sources]]
 source = "weworkremotely"
-enabled = false  # stopped on the user's instruction 2026-11-24
+enabled = true  # stopped 2026-11-24, re-enabled on the user's instruction 2026-12-03
+
+# Added 2026-12-03 at the user's request; terms read the same day.
+# 4dayweek.io: free public v2 API (no key); credit + link back, max 60 requests/min, no competing
+# job board. Only remote engineering jobs are requested (about 25 pages of 100).
+[[sources]]
+source = "fourdayweek"
+page_size = 100
+max_pages = 30
+
+# Remote First Jobs: free public RSS feeds only (its robots.txt disallows the JSON API); credit the
+# site and do not republish jobs.
+[[sources]]
+source = "remotefirstjobs"
+
+# Real Work From Anywhere: free public RSS feed (robots.txt allows it; no terms page was found).
+[[sources]]
+source = "realworkfromanywhere"
 
 # Added 2026-11-24: company boards verified with a public read-only check (no authentication); remote-friendly employers.
 

@@ -13,6 +13,11 @@ FEEDS = (
 )
 
 
+# The category feeds carry full descriptions and now exceed the client's default 2 MB text cap;
+# this raised cap is still a hard bound (8 MB each).
+MAX_FEED_BYTES = 8_000_000
+
+
 def _child(item, name) -> str:
     element = item.find(name)
     return (element.text or "").strip() if element is not None else ""
@@ -23,7 +28,7 @@ class WeWorkRemotelyCollector(Collector):
 
     def collect(self):
         for url in FEEDS:
-            text = self.get(url, as_text=True)
+            text = self.get(url, as_text=True, max_bytes=MAX_FEED_BYTES)
             # Untrusted XML: refuse DTDs and entity declarations outright.
             if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
                 raise CollectionError("We Work Remotely feed contained a DTD; refused")

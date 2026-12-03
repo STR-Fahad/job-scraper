@@ -108,3 +108,17 @@ def test_pacing_is_per_host():
         http.get("https://one.test/b", interval=2)
         http.get("https://two.test/a", interval=2)
     assert clock.waits == [2]
+
+
+def test_text_pages_over_the_cap_are_refused_unless_a_larger_cap_is_asked_for():
+    page = "x" * 2_500_000
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=page))) as c:
+        http = HttpClient(c, retries=0, sleep=lambda _: None)
+        with pytest.raises(CollectionError, match="size limit"):
+            http.get("https://example.com/feed", as_text=True)
+        assert (
+            len(http.get("https://example.com/feed", as_text=True, max_bytes=8_000_000))
+            == 2_500_000
+        )
+        with pytest.raises(CollectionError, match="size limit"):
+            http.get("https://example.com/feed", as_text=True, max_bytes=1_000)

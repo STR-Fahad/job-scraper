@@ -50,7 +50,9 @@ class HttpClient:
         self.not_before: dict[str, float] = {}
         self.last_request: dict[str, float] = {}
 
-    def get(self, url, *, params=None, headers=None, interval=2, as_text=False):
+    def get(
+        self, url, *, params=None, headers=None, interval=2, as_text=False, max_bytes=2_000_000
+    ):
         host = urlsplit(url).netloc
         for attempt in range(self.retries + 1):
             wait = self.not_before.get(host, 0) - self.clock()
@@ -75,7 +77,7 @@ class HttpClient:
                         )
                     try:
                         if as_text:
-                            if len(response.content) > 2_000_000:
+                            if len(response.content) > max_bytes:
                                 raise CollectionError(f"{host}: page exceeds discovery size limit")
                             return response.text
                         return response.json()

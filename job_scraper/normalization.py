@@ -4,8 +4,20 @@ from .models import Compensation, Salary
 
 
 def workplace(source, raw):
-    if source in {"himalayas", "remotive", "jobicy", "remoteok", "workingnomads", "weworkremotely"}:
+    if source in {
+        "himalayas",
+        "remotive",
+        "jobicy",
+        "remoteok",
+        "workingnomads",
+        "weworkremotely",
+        "remotefirstjobs",
+        "realworkfromanywhere",
+    }:
         return "remote"
+    if source == "fourdayweek":
+        value = str(raw.get("work_arrangement") or "").lower().replace("-", "")
+        return {"remote": "remote", "hybrid": "hybrid", "onsite": "onsite"}.get(value, "unknown")
     if source in {"ashby", "lever"}:
         value = str(raw.get("workplaceType") or "").lower().replace("-", "")
         return {"remote": "remote", "hybrid": "hybrid", "onsite": "onsite"}.get(value, "unknown")

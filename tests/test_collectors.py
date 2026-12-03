@@ -17,6 +17,7 @@ from job_scraper.http import CollectionError
         "remoteok",
         "workingnomads",
         "weworkremotely",
+        "fourdayweek",
     ],
 )
 def test_normalization(source, rows, make_collector):
@@ -280,9 +281,93 @@ def test_weworkremotely_refuses_dtd_feeds(make_collector):
         list(collector.collect())
 
 
-@pytest.mark.parametrize("source", ["jobicy", "remoteok", "workingnomads", "weworkremotely"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "jobicy",
+        "remoteok",
+        "workingnomads",
+        "weworkremotely",
+        "fourdayweek",
+        "remotefirstjobs",
+        "realworkfromanywhere",
+    ],
+)
 def test_new_aggregates_are_paced_politely(source):
     from job_scraper.config import SourceConfig
 
     config = SourceConfig(source=source, interval_seconds=0.1, cooldown_seconds=0)
     assert config.interval_seconds >= 5 and config.cooldown_seconds >= 21600
+
+
+def test_fourdayweek_maps_salary_cents_and_remote_workplace(rows, make_collector):
+    collector, _, _ = make_collector("fourdayweek")
+    job = collector.normalize(rows["fourdayweek"])
+    assert job.workplace_type == "remote"
+    assert job.location == ["Madrid, Spain"]
+    assert (job.salary.minimum, job.salary.maximum, job.salary.period) == (80000, 120000, "annual")
+    assert job.attribution == "4dayweek.io" and job.application_url is None
+    assert job.restrictions["timezones"] == ["CET"]
+
+
+def test_fourdayweek_pages_until_has_more_is_false(rows, make_collector):
+    page = {"data": [rows["fourdayweek"]], "page": 1, "limit": 100, "total": 2, "has_more": True}
+    last = {"data": [rows["fourdayweek"]], "page": 2, "limit": 100, "total": 2, "has_more": False}
+    collector, calls, stats = make_collector("fourdayweek", [page, last], page_size=100)
+    assert len(list(collector.collect())) == 2
+    assert calls[0].url.params["work_arrangement"] == "remote"
+    assert calls[0].url.params["category"] == "engineering"
+    assert calls[1].url.params["page"] == "2" and stats.pages == 2 and not stats.truncated
+
+
+def test_fourdayweek_marks_truncated_when_pages_run_out(rows, make_collector):
+    page = {"data": [rows["fourdayweek"]], "has_more": True}
+    collector, _, stats = make_collector("fourdayweek", [page, page], max_pages=2)
+    list(collector.collect())
+    assert stats.truncated
+
+
+def test_fourdayweek_refuses_an_empty_page_that_claims_more(make_collector):
+    collector, _, _ = make_collector("fourdayweek", [{"data": [], "has_more": True}])
+    with pytest.raises(CollectionError, match="empty page"):
+        list(collector.collect())
+
+
+FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>t</title>
+<item><title><![CDATA[Python Engineer at Acme]]></title>
+<description>&lt;p&gt;Full description&lt;/p&gt;</description>
+<link>https://example.test/jobs/1</link><guid>1</guid>
+<pubDate>Thu, 03 Dec 2026 09:34:20 +0000</pubDate><author>Acme</author></item>
+<item><title>No company</title><link>https://example.test/jobs/2</link><guid>2</guid></item>
+</channel></rss>"""
+
+
+def test_realworkfromanywhere_parses_feed_and_counts_bad_items(make_collector):
+    collector, _, stats = make_collector(
+        "realworkfromanywhere", handler=lambda request: httpx.Response(200, text=FEED)
+    )
+    # the item without an author or " at " is invalid; the other keeps its HTML description
+    jobs = list(collector.collect())
+    assert [(j.company, j.title) for j in jobs] == [("Acme", "Python Engineer")]
+    assert jobs[0].workplace_type == "remote" and "Full description" in jobs[0].description
+    assert stats.invalid == 1 and stats.pages == 1
+
+
+def test_remotefirstjobs_reads_each_feed_and_dedupes_jobs(make_collector):
+    collector, calls, stats = make_collector(
+        "remotefirstjobs", handler=lambda request: httpx.Response(200, text=FEED)
+    )
+    jobs = list(collector.collect())
+    # the same job is in every skill feed; it is yielded once and the bad item once per feed
+    assert [(j.company, j.title, j.source_id) for j in jobs] == [("Acme", "Python Engineer", "1")]
+    assert len(calls) == stats.pages and all("/rss/jobs/" in str(c.url) for c in calls)
+    assert jobs[0].attribution == "Remote First Jobs"
+
+
+@pytest.mark.parametrize("source", ["realworkfromanywhere", "remotefirstjobs"])
+def test_new_rss_collectors_refuse_dtd_feeds(source, make_collector):
+    bad = '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "b">]><rss><channel/></rss>'
+    collector, _, _ = make_collector(source, handler=lambda request: httpx.Response(200, text=bad))
+    with pytest.raises(CollectionError, match="DTD"):
+        list(collector.collect())

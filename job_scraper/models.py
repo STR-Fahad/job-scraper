@@ -18,6 +18,9 @@ Source = Literal[
     "remoteok",
     "workingnomads",
     "weworkremotely",
+    "fourdayweek",
+    "remotefirstjobs",
+    "realworkfromanywhere",
 ]
 
 

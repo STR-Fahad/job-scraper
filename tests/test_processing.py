@@ -322,6 +322,9 @@ def test_cli_process_and_filter(tmp_path, capsys):
         "remoteok",
         "workingnomads",
         "weworkremotely",
+        "fourdayweek",
+        "remotefirstjobs",
+        "realworkfromanywhere",
     ],
 )
 def test_all_provider_models_are_supported(source, rows, make_collector):
