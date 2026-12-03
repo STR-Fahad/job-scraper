@@ -2,6 +2,17 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-03 — New free sources, We Work Remotely size cap, second judging round (code commit `7919447`, tag `new-sources-4dayweek-remotefirstjobs-rwfa`; tests 1132 passed, Ruff check and format clean)
+
+| Item | Result |
+|---|---|
+| New sources (code only, NOT yet collected) | `fourdayweek` (4dayweek.io public v2 JSON API, no key; only `category=engineering&work_arrangement=remote`, 100 per page, `max_pages = 30`; plain-text description, salary in cents converted, apply link is the 4dayweek.io job page), `remotefirstjobs` (8 skill RSS feeds under `/rss/jobs/<skill>.rss`, jobs deduped by guid; its JSON API is disallowed by robots.txt and is not used; no location field) and `realworkfromanywhere` (one RSS feed; no location field). New shared helper `collectors/feedxml.py` (DTD refused, `rss_items`, `split_company`). All three are enabled in `config.toml`, paced with the aggregator rules (5 s interval, 6 h cooldown) and store the source credit and link back |
+| Terms read 2026-12-03 | 4dayweek.io: API licence needs credit and a link back, 60 requests/min per IP, no competing job board; scraping its HTML is banned. Remote First Jobs: credit the site, do not republish. Real Work From Anywhere: no terms page found, robots.txt allows the feed. NoDesk (no feed; terms forbid scraping) and Recruitee (token required from 10 Feb 2027) were dropped; Workable, SmartRecruiters, Personio and RemoteJobs.org (unreachable) were not verified |
+| We Work Remotely | `HttpClient.get(..., max_bytes=2_000_000)` and `MAX_FEED_BYTES = 8_000_000` in its collector: the category feeds now exceed 2 MB. Re-collected after clearing its cooldown row (database backed up first): 561 fetched, 554 new. `remoteok` and `weworkremotely` are enabled again (user, 2026-12-03) |
+| Collection | Full run 2026-12-03: about 5,183 new jobs (Arbeitnow 2,429, Himalayas 1,998, Jobicy 100, Remote OK 100, We Work Remotely 554, Working Nomads 2); database 19,864 jobs, integrity ok. 13 new company boards (from the remoteintech list) were enabled earlier the same day |
+| Judging round | Plan: population 2,046, to judge 315 (313 exported in 35 chunks, profile hash `10af4f2518e9`). Both cloud routines judged all 313; 311 verdicts imported (0 rejected from the batch, 2 skipped by the judges: #16305 checker deadlock on a Go requirement, #17475 Portuguese posting). Final decisions: 4 Eligible (3 are `good_enough_fit` and sit in To review, 1 judge-eligible in Eligible), 56 Unverified, 251 Ineligible. The import also reported 232 older verdicts rejected for `job_fingerprint_mismatch` (job text changed since judging); they were left as they were |
+| Known limits | The three new sources have not been run against the live sites (tests use mocked transport). A dashboard started with sync holds the database writer lock for a long time, so `collect` and `judging-import` cannot run until it stops. The routines stay enabled and fire every 2 hours |
+
 ## 2026-12-01 to 2026-12-02 — Cloud judging, verdict sync, senior set-aside, backup prune, parser fix (committed `b520977`, tag `cloud-judging-verdict-sync`, 2026-12-02; tests 1112 passed, Ruff clean; not yet tested: `dashboard` start with the new verdict sync, a night routine schedule)
 
 | Item | Result |
