@@ -271,3 +271,42 @@ def test_explicit_requirement_section_must_be_covered():
     )
     result = resolve_job_requirements(complete, jobs, people, 1.25)
     assert score_resolved(result, MatchingConfig())["score"] == 0
+
+
+def test_a_trailing_job_board_footer_needs_no_finding_but_a_real_last_line_still_does():
+    profile = CandidateProfile(experience_years=1.25)
+    footer = "Find\nJobs in Switzerland\non Arbeitnow"
+    jobs, people = build_segments(
+        {"description": f"Build APIs.\nRequirements\nPython\nDocker\n{footer}"},
+        profile.model_dump(),
+    )
+    ids = {x.text: x.id for x in jobs if x.field.startswith("description")}
+    findings = [
+        {"kind": "duty", "text": "Build APIs", "job_evidence_id": ids["Build APIs."]},
+        {"kind": "req", "text": "Python", "job_evidence_id": ids["Python"]},
+        {"kind": "req", "text": "Docker", "job_evidence_id": ids["Docker"]},
+    ]
+    # the footer lines carry no finding; before the fix this raised missing_explicit_requirement_segment
+    assert resolve_job_requirements(
+        JobResponse.model_validate({"findings": findings}), jobs, people, 1.25
+    )
+    # a real requirement before the footer must still be covered
+    with pytest.raises(EvidenceError, match="missing_explicit_requirement_segment"):
+        resolve_job_requirements(
+            JobResponse.model_validate({"findings": findings[:2]}), jobs, people, 1.25
+        )
+    # a footer-like line that is not at the end (a real requirement after it) is not skipped
+    jobs, people = build_segments(
+        {"description": "Build APIs.\nRequirements\nFind\nPython"}, profile.model_dump()
+    )
+    ids = {x.text: x.id for x in jobs if x.field.startswith("description")}
+    only = JobResponse.model_validate(
+        {
+            "findings": [
+                {"kind": "duty", "text": "Build APIs", "job_evidence_id": ids["Build APIs."]},
+                {"kind": "req", "text": "Python", "job_evidence_id": ids["Python"]},
+            ]
+        }
+    )
+    with pytest.raises(EvidenceError, match="missing_explicit_requirement_segment"):
+        resolve_job_requirements(only, jobs, people, 1.25)

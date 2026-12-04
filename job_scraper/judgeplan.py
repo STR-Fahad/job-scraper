@@ -3,6 +3,8 @@
 The judge reads the full posting, which is slow, so the cheap filters run first. A job is left out
 of the plan when it:
   * already has a session judgment or was logged as skipped,
+  * is a copy of another source's posting (`duplicates`: linked by `process`, folded under the
+    job it copies, which is judged instead),
   * has a senior-type title (staff, lead, manager, architect, ...), see `decision.SENIOR_TITLE`,
   * is clearly not written in English (`language.foreign_language`),
   * has a description over `MAX_DESCRIPTION` characters (too long for one judging packet),
@@ -20,6 +22,7 @@ from pathlib import Path
 
 from . import matching
 from .decision import PROFILE_GAP_TITLE, SENIOR_TITLE
+from .duplicates import read_links
 from .judge import MODEL_PREFIX
 from .language import foreign_language
 from .storage import Store
@@ -76,6 +79,7 @@ def build_plan(store, *, skipped=frozenset(), elsewhere=frozenset()) -> dict:
             "SELECT DISTINCT job_id FROM ai_assessments WHERE model LIKE ?", (MODEL_PREFIX + "%",)
         )
     }
+    copies = read_links(store.db)
     left_out, rows = Counter(), []
     for job in matching.candidates(store):
         left_out["population"] += 1
@@ -86,6 +90,8 @@ def build_plan(store, *, skipped=frozenset(), elsewhere=frozenset()) -> dict:
             left_out["logged as skipped"] += 1
         elif job_id in elsewhere:
             left_out["already in an older plan"] += 1
+        elif job_id in copies:
+            left_out["copy of another source's job"] += 1
         elif job["lifecycle"] != "active":
             left_out["not active"] += 1
         elif SENIOR_TITLE.search(job["title"] or ""):

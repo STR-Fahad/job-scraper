@@ -68,7 +68,10 @@ You have no database and no other tools than the shell and the files in this rep
 - Remote or work from anywhere with no office/location condition: judge normally. If you cannot tell whether office
   attendance is required, do NOT guess: UNVERIFIED with reason code office_location_unverified.
 - A required degree the profile lacks (Master's, PhD) or student-only enrollment is a quoted unmet condition.
-  Contract work, poor fit or a missing skill is UNVERIFIED.
+  Poor fit or a missing skill is UNVERIFIED.
+- Contract, freelance and temporary roles: judge them exactly like permanent roles. The candidate wants to apply to
+  contract work, so the employment type is never a reason for UNVERIFIED or INELIGIBLE; only the conditions above
+  (location, office, language, degree, scope, experience, skills) decide.
 - Senior, lead, staff or principal roles: judge normally. A numeric total-experience minimum of 3+ years or more is
   INELIGIBLE (gap of 12+ months); otherwise UNVERIFIED.
 - Support, sales, developer-relations, consulting, strategy or other non-software roles: UNVERIFIED with reason

@@ -264,6 +264,26 @@ def normalize_space(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
+# The job board's own footer ("Find / Jobs in Germany / on Arbeitnow", split over lines) ends every
+# Arbeitnow posting. It is not an employer requirement, so it must not need a finding even when
+# the Requirements section is the last section of the posting.
+_SITE_FOOTER = re.compile(
+    r"(?:(?:find|search)(?: more)?(?: english speaking)?"
+    r"|(?:(?:find|search) )?(?:more )?(?:english speaking )?jobs in .{1,60}?(?: on arbeitnow)?"
+    r"|on arbeitnow)",
+)
+
+
+def _site_footer_ids(job) -> set:
+    """Ids of the trailing job-board footer segments of the description (usually none)."""
+    found = set()
+    for segment in reversed([s for s in job if s.field.startswith("description")]):
+        if not _SITE_FOOTER.fullmatch(normalize_space(segment.text).rstrip(":.")):
+            break
+        found.add(segment.id)
+    return found
+
+
 def phrase_in(value: str, phrase: str) -> bool:
     target = normalize_space(phrase)
     if not target:
@@ -1149,8 +1169,9 @@ def resolve_job_requirements(
         raise EvidenceError("coverage_validation", "findings", "missing_responsibilities")
     in_requirements = False
     explicit_segments = set()
+    footer = _site_footer_ids(job)
     for segment in job:
-        if not segment.field.startswith("description"):
+        if not segment.field.startswith("description") or segment.id in footer:
             continue
         heading = normalize_space(segment.text).rstrip(":")
         if heading in {"requirements", "required qualifications", "minimum qualifications"}:

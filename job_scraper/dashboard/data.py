@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import matching, processing, ranking, reviews, tracking
+from .. import duplicates, matching, processing, ranking, reviews, tracking
 from ..decision import SENIOR_TITLE
 from ..storage import Store
 
@@ -48,6 +48,11 @@ def signature(db) -> tuple:
     def one(sql):
         return db.execute(sql).fetchone()[0]
 
+    duplicate_mark = (
+        one(f"SELECT count(*) || ':' || coalesce(max(linked_at),'') FROM {duplicates.TABLE}")
+        if duplicates.has_table(db)
+        else ""
+    )
     review_mark = (
         one("SELECT coalesce(max(id),0) FROM eligibility_reviews")
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='eligibility_reviews'").fetchone()
@@ -62,6 +67,7 @@ def signature(db) -> tuple:
         one("SELECT count(*) FROM ai_assessments"),
         one("SELECT coalesce(max(version),0) FROM candidate_profiles WHERE approved=1"),
         review_mark,
+        duplicate_mark,
     )
 
 
@@ -91,6 +97,9 @@ class Snapshot:
     counts: dict
     by_id: dict[int, dict] = field(default_factory=dict)
     population_by_id: dict[int, dict] = field(default_factory=dict)
+    # job id -> the job it is a copy of (folded away), and job id -> its copies from other sources
+    duplicate_of: dict[int, int] = field(default_factory=dict)
+    copies: dict[int, list[dict]] = field(default_factory=dict)
 
 
 def _assessment_view(entry) -> dict:
@@ -126,6 +135,7 @@ def build_snapshot(path, config) -> Snapshot:
     finally:
         probe.close()
     with Store(path) as store:
+        links = duplicates.read_links(store.db)
         jobs = store.list_jobs(True)
         screened = {r["job_id"]: r for r in processing.inspect_results(store, include_history=True)}
         population = ranking.build(store, config)
@@ -177,14 +187,28 @@ def build_snapshot(path, config) -> Snapshot:
         }
         rows.append(row)
     counts = _counts(rows, population)
+    by_id = {r["job_id"]: r for r in rows}
+    copies: dict[int, list[dict]] = {}
+    for copy_id, canonical_id in sorted(links.items()):
+        copy = by_id.get(copy_id)
+        if copy and canonical_id in by_id:
+            copies.setdefault(canonical_id, []).append(
+                {
+                    "job_id": copy_id,
+                    "sources": copy["sources"],
+                    "source_url": copy["source_url"],
+                }
+            )
     return Snapshot(
         signature=mark,
         built_at=time.time(),
         rows=rows,
         population=population,
         counts=counts,
-        by_id={r["job_id"]: r for r in rows},
+        by_id=by_id,
         population_by_id=pop_by_id,
+        duplicate_of={k: v for k, v in links.items() if k in by_id and v in by_id},
+        copies=copies,
     )
 
 

@@ -214,6 +214,9 @@ def build(snapshot, applications: dict[int, dict], raw: dict, fit: dict | None =
             return "TOO_SENIOR"
         return r["final_status"]
 
+    # A copy of another source's posting is folded under the job it copies, not listed twice.
+    folded = getattr(snapshot, "duplicate_of", {})
+    copies_of = getattr(snapshot, "copies", {})
     open_jobs = [
         r
         for r in snapshot.rows
@@ -221,6 +224,7 @@ def build(snapshot, applications: dict[int, dict], raw: dict, fit: dict | None =
         and r["lifecycle"] == "active"
         and r["listed"]
         and r["job_id"] not in applied
+        and r["job_id"] not in folded
     ]
     counts = {k: sum(tab_of(r) == k for r in open_jobs) for k in TABS}
     counts["APPLIED"] = len([j for j in applied if j in snapshot.by_id])
@@ -249,6 +253,7 @@ def build(snapshot, applications: dict[int, dict], raw: dict, fit: dict | None =
             "application": applications.get(r["job_id"]),
             "fit": fit.get(r["job_id"]),
             "detail": _detail(snapshot, r["job_id"]),
+            "also_on": copies_of.get(r["job_id"], []),
         }
         for r in pool[start : start + data.PAGE_SIZE]
     ]
@@ -392,6 +397,14 @@ def _card(item, csrf, next_path, view) -> str:
     else:
         score = ""
     sources = " · ".join(name.capitalize() for name in item["sources"])
+    copies = item.get("also_on", [])
+    also_names = ", ".join(sorted({s.capitalize() for c in copies for s in c["sources"]}))
+    also_links = " · ".join(
+        link_url(
+            c["source_url"], ", ".join(s.capitalize() for s in c["sources"]) + f" #{c['job_id']}"
+        )
+        for c in copies
+    )
     if applied_tab and application:
         tag = (
             f'<div class="why">{badge("info", application["status"])} '
@@ -428,6 +441,7 @@ def _card(item, csrf, next_path, view) -> str:
         f"{_answer_form(item, csrf, next_path)}"
         f'<p class="small links"><a href="/jobs/{item["job_id"]}">Full details and notes</a> · '
         f"{link_url(item['source_url'], 'Open posting')} · {link_url(item['application_url'], 'Apply link')}"
+        + (f" · also listed: {also_links}" if also_links else "")
         + (
             f' · <span class="mute">judged by {e(detail["judged_by"])}'
             + (" under an earlier profile; not yet re-judged with v3" if detail["carried"] else "")
@@ -440,7 +454,8 @@ def _card(item, csrf, next_path, view) -> str:
     return (
         f'<article class="job {status}"><details><summary>'
         f'<div class="main"><div class="title">{e(item["title"])}</div>'
-        f'<div class="meta">{e(item["company"])} · {e(sources)} · #{item["job_id"]}</div>{tag}</div>'
+        f'<div class="meta">{e(item["company"])} · {e(sources)} · #{item["job_id"]}'
+        f"{e(' · also on ' + also_names) if also_names else ''}</div>{tag}</div>"
         f'{score}</summary><div class="detail">{body}</div></details>'
         f"{_action(item, csrf, next_path, view)}</article>"
     )

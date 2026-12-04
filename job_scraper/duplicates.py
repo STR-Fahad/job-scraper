@@ -1,0 +1,236 @@
+"""Cross-source duplicate jobs: the same posting listed by two or more sources.
+
+Two jobs are linked as copies when they have the same normalized company and title, come from
+different sources (a repeat inside one source is a separate posting, usually another office) and
+their descriptions overlap strongly. The copy is *linked*, never merged or deleted: it keeps its
+own row, assessments, answers and history, and the table `job_duplicates` records which job it
+folds under.
+
+Which job a copy folds under (the canonical job), in order: one you answered or applied on (such
+a job is never folded away), a company board (Greenhouse, Ashby, Lever: the employer's own
+posting, so its location and apply link are authoritative), one already judged, the longer
+description, the lower id. Two aggregator-only copies that disagree on "worldwide" stay separate:
+neither location is trustworthy enough to pick.
+
+`link_duplicates` runs as part of `process` (Module 2) after each collection, so a new job that
+copies a known one is linked at once, is left out of the judging plan and is folded on the
+dashboard. The table is derived data, rewritten on every applied run.
+"""
+
+import json
+import re
+import sqlite3
+from collections import defaultdict
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+TABLE = "job_duplicates"
+MIN_SIMILARITY = 0.7
+ATS_SOURCES = frozenset({"greenhouse", "ashby", "lever"})
+
+_COMPANY_SUFFIX = re.compile(
+    r"\b(inc|incorporated|ltd|limited|llc|gmbh|ag|sa|bv|plc|corp|corporation|co|company|"
+    r"s\.?r\.?l|pty|pte)\b\.?",
+    re.I,
+)
+_TITLE_NOISE = re.compile(
+    r"\((?:remote|m/?f/?[dx]|f/?m/?[dx]|all genders|w/?m/?[dx]|m/w/d|h/f|f/h)[^)]*\)", re.I
+)
+_WORLDWIDE = re.compile(r"worldwide|anywhere|global|world", re.I)
+
+
+def normalize_company(value) -> str:
+    text = re.sub(r"[^a-z0-9 ]", " ", (value or "").lower())
+    return re.sub(r"\s+", " ", _COMPANY_SUFFIX.sub(" ", text)).strip()
+
+
+def normalize_title(value) -> str:
+    text = _TITLE_NOISE.sub(" ", (value or "").lower())
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#. ]", " ", text)).strip()
+
+
+def similarity(left: set, right: set) -> float:
+    if not left or not right:
+        return 0.0
+    return len(left & right) / len(left | right)
+
+
+def has_table(db) -> bool:
+    return bool(
+        db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone()
+    )
+
+
+def ensure_schema(store) -> bool:
+    """Create the link table (additive only). An existing database is backed up first."""
+    if has_table(store.db):
+        return False
+    path = store.db.execute("PRAGMA database_list").fetchone()[2]
+    if path:
+        folder = Path(path).parent / "backups"
+        folder.mkdir(exist_ok=True)
+        backup = (
+            folder
+            / f"{Path(path).stem}-pre-duplicates-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.sqlite3"
+        )
+        with closing(sqlite3.connect(backup)) as target:
+            store.db.backup(target)
+            if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise ValueError("Duplicate-link backup failed integrity check")
+    with store.db:
+        store.db.execute(
+            f"""CREATE TABLE IF NOT EXISTS {TABLE} (
+            job_id INTEGER PRIMARY KEY,
+            canonical_id INTEGER NOT NULL,
+            similarity REAL NOT NULL,
+            reason TEXT NOT NULL,
+            linked_at TEXT NOT NULL
+        )"""
+        )
+        store.db.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_canonical ON {TABLE}(canonical_id)")
+    return True
+
+
+def read_links(db) -> dict[int, int]:
+    """job id -> the job it folds under (empty when nothing is linked yet)."""
+    if not has_table(db):
+        return {}
+    return {row[0]: row[1] for row in db.execute(f"SELECT job_id, canonical_id FROM {TABLE}")}
+
+
+def _ids(db, table) -> set[int]:
+    exists = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    return {r[0] for r in db.execute(f"SELECT DISTINCT job_id FROM {table}")} if exists else set()
+
+
+def _members(db) -> list[dict]:
+    protected = _ids(db, "fit_feedback") | _ids(db, "job_applications")
+    judged = _ids(db, "ai_assessments")
+    rows = db.execute(
+        "SELECT j.id, j.payload, group_concat(DISTINCT s.source) FROM jobs j "
+        "JOIN job_sources s ON s.job_id=j.id WHERE s.lifecycle_state='active' GROUP BY j.id"
+    ).fetchall()
+    members = []
+    for job_id, payload, sources in rows:
+        data = json.loads(payload)
+        if data.get("is_listed", True) is False:
+            continue
+        company, title = normalize_company(data.get("company")), normalize_title(data.get("title"))
+        if not company or not title:
+            continue
+        description = data.get("description") or ""
+        source_set = frozenset((sources or "").split(","))
+        members.append(
+            {
+                "id": job_id,
+                "key": (company, title),
+                "sources": source_set,
+                "ats": bool(source_set & ATS_SOURCES),
+                "protected": job_id in protected,
+                "judged": job_id in judged,
+                "length": len(description),
+                "words": frozenset(re.findall(r"\w+", description.lower())),
+                "location": [str(x) for x in (data.get("location") or [])],
+            }
+        )
+    return members
+
+
+def _rank(member) -> tuple:
+    return (
+        not member["protected"],
+        not member["ats"],
+        not member["judged"],
+        -member["length"],
+        member["id"],
+    )
+
+
+def _location_conflict(a, b) -> bool:
+    """Both name a place and exactly one of them says worldwide/anywhere."""
+    if not a["location"] or not b["location"]:
+        return False
+    return bool(_WORLDWIDE.search(" ".join(a["location"]))) != bool(
+        _WORLDWIDE.search(" ".join(b["location"]))
+    )
+
+
+def find_links(db) -> tuple[list[dict], dict]:
+    """(links, stats) for the active jobs in `db`. Pure: reads only."""
+    groups = defaultdict(list)
+    for member in _members(db):
+        groups[member["key"]].append(member)
+    links, stats = [], {"groups": 0, "linked": 0, "kept_apart_locations": 0}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        stats["groups"] += 1
+        canonical = []
+        for member in sorted(members, key=_rank):
+            target = None
+            if not member["protected"]:
+                for chosen in canonical:
+                    if member["sources"] & chosen["sources"]:
+                        continue  # same source: another posting, not a copy
+                    score = similarity(member["words"], chosen["words"])
+                    if score < MIN_SIMILARITY:
+                        continue
+                    if not (member["ats"] or chosen["ats"]) and _location_conflict(member, chosen):
+                        stats["kept_apart_locations"] += 1
+                        continue
+                    target = (chosen, score)
+                    break
+            if target is None:
+                canonical.append(member)
+                continue
+            chosen, score = target
+            links.append(
+                {
+                    "job_id": member["id"],
+                    "canonical_id": chosen["id"],
+                    "similarity": round(score, 3),
+                    "reason": f"same company and title; descriptions {score:.0%} alike",
+                }
+            )
+    stats["linked"] = len(links)
+    return links, stats
+
+
+def link_duplicates(store, *, apply=False) -> dict:
+    """Find copies; with `apply`, rewrite the link table (after a backup on first use)."""
+    links, stats = find_links(store.db)
+    stats["applied"] = bool(apply)
+    if apply:
+        ensure_schema(store)
+        now = datetime.now(UTC).isoformat()
+        with store.db:
+            store.db.execute("BEGIN IMMEDIATE")
+            store.db.execute(f"DELETE FROM {TABLE}")
+            store.db.executemany(
+                f"INSERT INTO {TABLE} VALUES (?,?,?,?,?)",
+                [
+                    (x["job_id"], x["canonical_id"], x["similarity"], x["reason"], now)
+                    for x in links
+                ],
+            )
+    return stats
+
+
+def examples(db, links, limit=15) -> list[dict]:
+    """A few of the links with both jobs' company, title and sources, for a human to check."""
+    out = []
+    for link in links[: max(0, limit)]:
+        pair = {}
+        for role, job_id in (("copy", link["job_id"]), ("keeps", link["canonical_id"])):
+            row = db.execute(
+                "SELECT json_extract(j.payload,'$.company'), json_extract(j.payload,'$.title'), "
+                "group_concat(DISTINCT s.source) FROM jobs j JOIN job_sources s ON s.job_id=j.id "
+                "WHERE j.id=? GROUP BY j.id",
+                (job_id,),
+            ).fetchone()
+            pair[role] = {"id": job_id, "company": row[0], "title": row[1], "sources": row[2]}
+        out.append({**pair, "similarity": link["similarity"]})
+    return out

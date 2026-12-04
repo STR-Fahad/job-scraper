@@ -16,6 +16,9 @@ from .backups import render as render_backups
 from .collectors import COLLECTORS
 from .config import load_settings
 from .discovery import discover
+from .duplicates import examples as duplicate_examples
+from .duplicates import find_links as find_duplicate_links
+from .duplicates import link_duplicates
 from .gemini import check_connection
 from .http import CollectionError, HttpClient
 from .judge import JudgmentError, export_packet, import_judgment
@@ -91,6 +94,13 @@ def main(argv=None):
     processing = sub.add_parser(
         "process", help="Classify stored jobs for a Pakistan-based 0–3-year profile"
     )
+    duplicates = sub.add_parser(
+        "duplicates",
+        help="Find the same job listed by different sources (dry run unless --apply; "
+        "`process` already applies it)",
+    )
+    duplicates.add_argument("--apply", action="store_true")
+    duplicates.add_argument("--show", type=int, default=15, help="examples to print")
     results = sub.add_parser(
         "results", help="Filter classifications with evidence; stale results stay unverified"
     )
@@ -282,6 +292,7 @@ def main(argv=None):
         jobs,
         migration,
         processing,
+        duplicates,
         results,
         profile,
         matching,
@@ -409,6 +420,18 @@ def main(argv=None):
                     output = store.list_jobs(args.include_history)
                 elif args.command == "process":
                     output = process_jobs(store)
+                    # Module 2 also links jobs that copy another source's posting, so they are
+                    # not judged twice and the dashboard folds them.
+                    output["duplicates"] = link_duplicates(store, apply=True)
+                elif args.command == "duplicates":
+                    links, stats = find_duplicate_links(store.db)
+                    stats["applied"] = False
+                    if args.apply:
+                        stats = link_duplicates(store, apply=True)
+                    output = {
+                        **stats,
+                        "examples": duplicate_examples(store.db, links, args.show),
+                    }
                 elif args.command == "results":
                     output = inspect_results(
                         store,
