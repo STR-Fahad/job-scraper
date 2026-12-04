@@ -16,7 +16,7 @@ preferred_projects = 15
 
 [[sources]]
 source = "himalayas"
-max_pages = 100
+max_pages = 100  # a 200-page trial on 2026-12-04 added 3,936 jobs, 10 reached judging (98.8% were geography-ineligible), so it was reverted
 page_size = 20
 interval_seconds = 2
 
