@@ -4,13 +4,18 @@ import json
 import sqlite3
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import tracking
 from .locking import WriterLock
 from .migrations import migrate_v2
 from .models import Job
+from .normalization import keep_known_footer
+
+# Sources whose feed lists every open job of one company. Only there does "missing" mean "closed".
+FULL_LIST_SOURCES = frozenset({"greenhouse", "ashby", "lever"})
+UNSEEN_DAYS = 45  # an aggregator job that nothing has confirmed for this long is closed
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -150,6 +155,9 @@ class Store:
                 # but don't report the job as changed solely because of a cursor.
                 before = json.loads(old["payload"])
                 after = json.loads(payload)
+                if job.source == "arbeitnow":
+                    keep_known_footer(before, after)
+                    payload = json.dumps(after, ensure_ascii=False, separators=(",", ":"))
                 before.pop("response_metadata", None)
                 after.pop("response_metadata", None)
                 if before == after:
@@ -264,8 +272,11 @@ class Store:
             scan = self.db.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
             complete = not (stats.errors or stats.invalid or stats.truncated or stats.skipped)
             stats.exhaustive = complete
-            can_close = complete
-            if complete and stats.fetched == 0:
+            # Only a company board lists every open job. An aggregator feed is a rolling window (the
+            # newest 100, the last 7 days), so a job missing from it has only become older.
+            full_list = scan["source"] in FULL_LIST_SOURCES
+            can_close = complete and full_list
+            if complete and full_list and stats.fetched == 0:
                 previous = self.db.execute(
                     "SELECT * FROM scans WHERE source=? AND board=? AND id<? ORDER BY id DESC LIMIT 1",
                     (scan["source"], scan["board"], scan_id),
@@ -298,7 +309,9 @@ class Store:
                     (checked, evidence, scan["source"], scan["board"], scan_id),
                 )
                 stats.closed = cursor.rowcount
-            if complete:
+            elif not full_list and stats.fetched and not (stats.errors or stats.skipped):
+                stats.closed = self._close_unseen(scan, checked, stamp)
+            if complete and full_list:
                 self.db.execute(
                     "UPDATE job_sources SET last_checked_at=? WHERE source=? AND board=?",
                     (checked, scan["source"], scan["board"]),
@@ -318,6 +331,39 @@ class Store:
                 (scan["source"], scan["board"]),
             ).fetchall():
                 self._refresh_job(row[0])
+
+    def _close_unseen(self, scan, checked, stamp) -> int:
+        """Close this feed's jobs that nothing has confirmed for `UNSEEN_DAYS`.
+
+        Confirmed means seen in the feed or found live by the link check. Dead postings are closed
+        earlier by the link check; this only stops a feed's old jobs from staying active forever.
+        """
+        cutoff = (datetime.fromtimestamp(stamp, UTC) - timedelta(days=UNSEEN_DAYS)).isoformat()
+        rows = self.db.execute(
+            "SELECT source,board,source_id,lifecycle_state FROM job_sources s "
+            "WHERE source=? AND board=? AND lifecycle_state IN ('active','unknown') "
+            "AND last_seen<? AND (seen_scan IS NULL OR seen_scan!=?) AND NOT EXISTS ("
+            "SELECT 1 FROM lifecycle_events e WHERE e.source=s.source AND e.board=s.board "
+            "AND e.source_id=s.source_id AND e.checked_at>=? "
+            "AND json_extract(e.evidence,'$.kind')='link_check' "
+            "AND json_extract(e.evidence,'$.verdict')='live')",
+            (scan["source"], scan["board"], cutoff, scan["id"], cutoff),
+        ).fetchall()
+        evidence = {
+            "reason": "not_confirmed_for_days",
+            "days": UNSEEN_DAYS,
+            "scan_id": scan["id"],
+            "checked_at": checked,
+        }
+        for row in rows:
+            key = tuple(row[:3])
+            self._event(key, row[3], "closed", checked, evidence, scan["id"])
+            self.db.execute(
+                "UPDATE job_sources SET lifecycle_state='closed',last_checked_at=?,"
+                "closure_evidence=? WHERE source=? AND board=? AND source_id=?",
+                (checked, json.dumps(evidence), *key),
+            )
+        return len(rows)
 
     def expire_jobs(self, now=None):
         checked = (now or datetime.now(UTC)).isoformat()

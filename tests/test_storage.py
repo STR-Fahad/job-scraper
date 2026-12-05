@@ -5,6 +5,7 @@ from contextlib import closing
 import pytest
 
 from job_scraper.models import Job, canonical_url
+from job_scraper.normalization import without_board_footer
 from job_scraper.storage import Store
 
 
@@ -149,3 +150,60 @@ def test_reject_future_schema(tmp_path):
         db.execute("PRAGMA user_version=999")
     with pytest.raises(ValueError, match="Unsupported"):
         Store(path)
+
+
+PLAIN = "\nFind\nJobs in Germany\non Arbeitnow"
+MORE = "\nFind more\nEnglish Speaking Jobs in Germany\non Arbeitnow"
+PLAIN_HTML = '<p>Find <a href="https://www.arbeitnow.com">Jobs in Germany</a> on Arbeitnow</a>'
+MORE_HTML = (
+    '<p>Find more <a href="https://www.arbeitnow.com/english-speaking-jobs">'
+    "English Speaking Jobs in Germany</a> on Arbeitnow</a>"
+)
+
+
+def arbeitnow(footer, html, body="Build APIs.", **changes):
+    page = f"<p>{body}</p>{html}"
+    return job(
+        source="arbeitnow",
+        board="",
+        description=body + footer,
+        description_html=page,
+        raw={"description": page, "slug": "1"},
+        **changes,
+    )
+
+
+def test_a_switch_of_the_job_board_footer_is_not_a_change(tmp_path):
+    with Store(tmp_path / "jobs.sqlite3") as store:
+        store.upsert(arbeitnow(PLAIN, PLAIN_HTML))
+        before = store.db.execute("SELECT payload FROM jobs").fetchone()[0]
+        assert store.upsert(arbeitnow(MORE, MORE_HTML)).action == "unchanged"
+        assert store.db.execute("SELECT payload FROM jobs").fetchone()[0] == before
+
+
+def test_a_real_edit_is_stored_even_when_the_footer_switches_too(tmp_path):
+    def description(store):
+        return json.loads(store.db.execute("SELECT payload FROM jobs").fetchone()[0])["description"]
+
+    with Store(tmp_path / "jobs.sqlite3") as store:
+        store.upsert(arbeitnow(PLAIN, PLAIN_HTML))
+        edited = arbeitnow(MORE, MORE_HTML, body="Build APIs in Berlin.")
+        assert store.upsert(edited).action == "updated"
+        assert description(store) == "Build APIs in Berlin." + MORE
+        # a new title with only a footer switch: the title is stored, the known text is kept
+        assert (
+            store.upsert(
+                arbeitnow(PLAIN, PLAIN_HTML, body="Build APIs in Berlin.", title="Lead")
+            ).action
+            == "updated"
+        )
+        assert description(store) == "Build APIs in Berlin." + MORE
+        assert store.db.execute("SELECT title FROM job_details").fetchone()[0] == "Lead"
+
+
+def test_only_the_trailing_footer_is_ignored():
+    text = "Find\nJobs in Germany\non Arbeitnow\nPython required"
+    assert without_board_footer(text) == text
+    assert without_board_footer("Python" + PLAIN) == without_board_footer("Python" + MORE)
+    assert without_board_footer("Python" + PLAIN) == "Python"
+    assert without_board_footer("") == ""

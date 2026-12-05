@@ -324,3 +324,47 @@ def test_a_damaged_cache_file_is_ignored_not_fatal(tmp_path):
     cache.write_text("{not json", encoding="utf-8")
     done = judgecloud.import_verdicts(database, CONFIG, repo, apply=True, cache_path=cache)
     assert done["accepted"] == [good_id]
+
+
+def test_a_job_that_changed_after_its_verdict_is_exported_again_once(tmp_path):
+    database, ids, repo, judgments = _setup(tmp_path)
+    judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)
+    (repo / "verdicts").mkdir()
+    job_id = ids["one"]
+    path = repo / "verdicts" / f"{job_id}.json"
+
+    def judge_it():
+        verdict = _verdict(_full_packet(repo, job_id))
+        verdict["job_id"] = job_id
+        path.write_text(json.dumps(verdict), encoding="utf-8")
+        return judgecloud.import_verdicts(database, CONFIG, repo, apply=True)
+
+    def export():
+        return judgecloud.export_batch(
+            database, CONFIG, repo, count=5, chunks=1, judgments_dir=judgments
+        )["exported"]
+
+    assert judge_it()["accepted"] == [job_id]
+    assert export() == [] and path.exists()
+    with closing(sqlite3.connect(database)) as db:
+        for table, column in (("jobs", "id"), ("job_sources", "job_id")):
+            payload = json.loads(
+                db.execute(f"SELECT payload FROM {table} WHERE {column}=?", (job_id,)).fetchone()[0]
+            )
+            payload["company"] = "Acme Renamed"
+            db.execute(
+                f"UPDATE {table} SET payload=? WHERE {column}=?", (json.dumps(payload), job_id)
+            )
+        db.commit()
+    assert export() == [job_id] and not path.exists()  # the outdated verdict makes way
+    assert export() == []  # waiting for the judge: the same text is not sent twice
+    for old in (repo / "packets").glob(f"*/{job_id}.packet.json"):
+        if json.loads(old.read_text(encoding="utf-8"))["verdict_template"]["job_fingerprint"] != (
+            judgecloud._exported_text(repo, job_id)
+        ):
+            old.unlink()
+    final = judge_it()
+    assert final["accepted"] == [job_id], final[
+        "rejected"
+    ]  # no `replace` needed: it is a verdict of new text
+    assert export() == []

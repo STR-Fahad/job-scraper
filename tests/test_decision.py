@@ -312,3 +312,32 @@ def test_good_enough_is_not_given_to_senior_or_profile_gap_titles(title):
         "UNVERIFIED",
         "session_judgment_unverified",
     )
+
+
+def test_an_open_remote_region_question_blocks_the_good_enough_shortcut():
+    # `remote_region_condition_unclear` has none of the older location words in it, so it used to
+    # let a job with an unresolved region reach To review (Reddit "Remote - United States").
+    assert (
+        decide(
+            _unverified_row(
+                _verdicts("met", "met", "met"), codes=("remote_region_condition_unclear",)
+            )
+        )["status"]
+        == "UNVERIFIED"
+    )
+    # the same job without that code is still good enough
+    assert (
+        decide(_unverified_row(_verdicts("met", "met", "met")))["reason_code"] == "good_enough_fit"
+    )
+    from job_scraper.decision import LOCATION_OPEN
+
+    for code in (
+        "remote_region_condition_unclear",
+        "office_location_unverified",
+        "location_residency_condition",
+        "onsite_office_attendance",
+        "mandatory_language_requirement",
+    ):
+        assert LOCATION_OPEN.search(code), code
+    assert not LOCATION_OPEN.search("insufficient_evidence")
+    assert not LOCATION_OPEN.search("core_stack_unverified")

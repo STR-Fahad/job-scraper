@@ -269,3 +269,45 @@ def test_the_duplicates_command_is_a_dry_run_unless_asked(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["applied"] is True
     with Store(path) as store:
         assert duplicates.read_links(store.db) == {copy: board}
+
+
+def test_a_copy_is_not_hidden_while_its_kept_job_has_no_active_posting(tmp_path):
+    with Store(tmp_path / "jobs.sqlite3") as store:
+        board = add(store, "greenhouse", "g1")
+        copy = add(store, "jobicy", "j1")
+        duplicates.link_duplicates(store, apply=True)
+        assert duplicates.read_links(store.db) == {copy: board}
+        # the kept posting closes between two `process` runs (the link check can do that)
+        with store.db:
+            store.db.execute(
+                "UPDATE job_sources SET lifecycle_state='closed' WHERE source='greenhouse'"
+            )
+        assert duplicates.read_links(store.db) == {}  # the still-open copy shows again
+        process_jobs(store)
+        matching.ensure_schema(store)
+        assert [j["job_id"] for j in judgeplan.build_plan(store)["jobs"]] == [copy]
+
+
+def test_the_same_title_posted_for_two_countries_is_not_a_copy(tmp_path):
+    with Store(tmp_path / "jobs.sqlite3") as store:
+        board = add(store, "greenhouse", "g1", location=["Remote, Germany"])
+        other = add(store, "jobicy", "j1", location=["United States"])
+        found, stats = links(store)
+        assert found == {} and stats["kept_apart_countries"] == 1
+        same = add(store, "himalayas", "h1", location=["Germany", "Austria"])
+        city = add(store, "remotive", "r1", location=["Berlin"])  # a city alone proves nothing
+        anywhere = add(store, "remoteok", "o1", location=["Worldwide"])
+        found, _ = links(store)
+    assert found == {same: board, city: board, anywhere: board}
+    assert other not in found
+
+
+def test_country_reading_is_exact():
+    countries = duplicates._countries
+    assert countries(["Remote, Poland"]) == {"PL"}
+    assert countries(["Home Based - Americas; Home based - EMEA"]) is None
+    assert countries(["Anywhere in the World", "United States"]) is None
+    assert countries(["Remote - UK"]) == {"GB"}
+    assert countries([]) is None and countries(["Berlin"]) is None
+    # "CA" is California here, not Canada
+    assert countries(["Remote, Bay Area, CA, US"]) == {"US"}

@@ -96,7 +96,12 @@ PROFILE_GAP_TITLE = re.compile(
     r"android|react native|container|containers|sustaining|data cent(?:er|re)|dba|sql developer)\b",
     re.I,
 )
-LOCATION_OPEN = re.compile(r"location|office|language|visa|citizen|residen|apac|emea|relocat", re.I)
+# A judge reason code with any of these words means a location, language or work-right question
+# is still open, so the "good enough" shortcut must not promote the job (`region` covers
+# `remote_region_condition_unclear`).
+LOCATION_OPEN = re.compile(
+    r"location|office|language|visa|citizen|residen|apac|emea|relocat|region", re.I
+)
 SEMANTICS = (
     "Final Module 3 suitability for applying, from the current assessment. It is not "
     "employer-confirmed hiring eligibility in Pakistan; Module 2 status is shown separately."

@@ -1,6 +1,41 @@
 """Provider facts mapped conservatively; eligibility is separate from arrangement."""
 
+import re
+
 from .models import Compensation, Salary
+
+# Arbeitnow ends every posting with one of two versions of its own footer and switches between them
+# from one fetch to the next ("Find Jobs in X on Arbeitnow" / "Find more English Speaking Jobs in X
+# on Arbeitnow"). It is the board's text, not the employer's.
+_BOARD_FOOTER = re.compile(
+    r"\s*(?:<p>\s*)?Find(?: more)?\s+(?:<a [^>]*>\s*)?(?:English Speaking )?Jobs in [^<>\r\n]{1,60}"
+    r"(?:</a>)?\s+on Arbeitnow\s*(?:</a>)?\s*(?:</p>)?\s*$"
+)
+_FOOTER_REACH = 400  # the footer, with its link, is always shorter than this
+
+
+def without_board_footer(text: str) -> str:
+    return text[:-_FOOTER_REACH] + _BOARD_FOOTER.sub("", text[-_FOOTER_REACH:])
+
+
+def keep_known_footer(old: dict, new: dict) -> None:
+    """Carry the stored text over into `new` where the two differ only in the board's footer.
+
+    Otherwise a footer switch changes the job's fingerprint and outdates its judgment although the
+    employer changed nothing. Both arguments are job payloads; `new` is changed in place.
+    """
+    pairs = [(old, new, "description"), (old, new, "description_html")]
+    if isinstance(old.get("raw"), dict) and isinstance(new.get("raw"), dict):
+        pairs.append((old["raw"], new["raw"], "description"))
+    for before, after, key in pairs:
+        a, b = before.get(key), after.get(key)
+        if (
+            isinstance(a, str)
+            and isinstance(b, str)
+            and a != b
+            and without_board_footer(a) == without_board_footer(b)
+        ):
+            after[key] = a
 
 
 def workplace(source, raw):

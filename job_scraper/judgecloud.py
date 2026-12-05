@@ -93,6 +93,11 @@ Packets list the job's structured location and restriction fields as extra items
   description: leave the default. A bare city alone is not proof of an office requirement.
 - Description says anywhere but the location field names one country: quote both, UNVERIFIED with
   `remote_region_condition_unclear`.
+- The reverse: the location field says anywhere (an aggregator's field) but the posting's own text names one
+  country for the role ("Remote - United States", "Remote (UK)", pay or benefits only for "U.S.-based employees").
+  The employer's wording beats the aggregator's field: mark that description line as an `eligibility` item,
+  `not_met`, quoted, INELIGIBLE with `location_residency_condition`. Exception: the text also says worldwide,
+  anywhere or a work-from-anywhere policy; then use UNVERIFIED with `remote_region_condition_unclear`.
 
 ## Postings that state nothing to score
 A plain-prose posting with no requirement or duty lines is saved without a fit score if the decision is UNVERIFIED
@@ -187,12 +192,19 @@ def export_batch(
         profile = judge.profile_data(store)
         _write(repo / "profile.json", profile)
         explicit = list(dict.fromkeys(int(j) for j in job_ids))
+        # A job that changed after it was judged is sent again, once per version of its text.
+        changed = {
+            item["job_id"]
+            for item in plan["jobs"]
+            if item["outdated"] and _exported_text(repo, item["job_id"]) != item["outdated"]
+        }
         picked = (
             explicit
             + [
                 item["job_id"]
                 for item in plan["jobs"]
-                if item["job_id"] not in already and item["job_id"] not in explicit
+                if (item["job_id"] not in already or item["job_id"] in changed)
+                and item["job_id"] not in explicit
             ][:count]
         )
         size = -(-len(picked) // max(1, chunks)) if picked else 0
@@ -215,7 +227,7 @@ def export_batch(
                 continue
             exported.append(job_id)
             assignment.setdefault(name, []).append(job_id)
-            if job_id in explicit:
+            if job_id in explicit or job_id in changed:
                 for old in (f"{job_id}.json", f"{job_id}.skipped.txt"):
                     (repo / "verdicts" / old).unlink(missing_ok=True)
     chunk_files = []
@@ -234,6 +246,15 @@ def export_batch(
         "code_files": bundle_code(repo),
         "profile_hash": profile["profile_hash"][:12],
     }
+
+
+def _exported_text(repo, job_id) -> str | None:
+    """Fingerprint of the job text last exported to the judging repo (None when never exported)."""
+    try:
+        path = Path(repo) / "jobs" / f"{job_id}.job.json"
+        return json.loads(path.read_text(encoding="utf-8")).get("fingerprint")
+    except (OSError, ValueError):
+        return None
 
 
 def check_main(argv=None) -> int:

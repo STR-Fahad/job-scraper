@@ -108,6 +108,7 @@ def test_the_link_sync_reports_each_step(tmp_path, monkeypatch):
         "Link sync: pulling the links repo",
         "Link sync: importing the cloud checker's results",
         "Link sync: re-checking unknown links",
+        "Link sync: re-confirming old open jobs",
         "Link sync: publishing the export",
     ]
     assert seen[2] == ("Link sync: re-checking unknown links", 1, 3)

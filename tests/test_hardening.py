@@ -2,6 +2,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+import time
 from contextlib import closing
 from datetime import UTC, datetime
 from email.utils import format_datetime
@@ -9,12 +10,13 @@ from email.utils import format_datetime
 import httpx
 import pytest
 
+from job_scraper.collectors import COLLECTORS
 from job_scraper.config import Settings, SourceConfig
 from job_scraper.http import CollectionError, HttpClient
 from job_scraper.models import Job, Statistics
 from job_scraper.normalization import ashby_salary, greenhouse_salary, workplace
 from job_scraper.runner import collect
-from job_scraper.storage import SCHEMA, Store
+from job_scraper.storage import FULL_LIST_SOURCES, SCHEMA, UNSEEN_DAYS, Store
 
 
 @pytest.mark.parametrize("source", ["ashby", "lever"])
@@ -164,11 +166,12 @@ def sample(identifier="1", **kwargs):
     )
 
 
-def scan(store, jobs, stats=None, when=1000):
-    sid = store.begin_scan("arbeitnow", "", now=when)
+def scan(store, jobs, stats=None, when=1000, source="greenhouse"):
+    """One collection run. A company board by default: only there does "missing" mean closed."""
+    sid = store.begin_scan(source, "", now=when)
     for job in jobs:
-        store.upsert(job, scan_id=sid)
-    stats = stats or Statistics(source="arbeitnow", fetched=len(jobs))
+        store.upsert(job.model_copy(update={"source": source}), scan_id=sid)
+    stats = stats or Statistics(source=source, fetched=len(jobs))
     store.finish_scan(sid, stats, now=when, empty_confirmation_seconds=100)
     return stats
 
@@ -199,7 +202,7 @@ def test_exhaustive_closure_reopening_history_and_evidence():
 def test_incomplete_scans_never_close(failure):
     with Store(":memory:") as store:
         scan(store, [sample("1"), sample("2")])
-        stats = Statistics(source="arbeitnow", fetched=1, **failure)
+        stats = Statistics(source="greenhouse", fetched=1, **failure)
         scan(store, [sample("1")], stats, when=1100)
         assert stats.closed == 0 and len(store.list_jobs()) == 2
 
@@ -210,11 +213,60 @@ def test_empty_confirmation_and_interrupted_scan():
         assert scan(store, [], when=1100).empty_confirmation_pending
         assert scan(store, [], when=1150).empty_confirmation_pending
         # An interrupted scan breaks the confirmation chain.
-        store.begin_scan("arbeitnow", "", now=1200)
+        store.begin_scan("greenhouse", "", now=1200)
         assert scan(store, [], when=1300).empty_confirmation_pending
         assert len(store.list_jobs()) == 1
         assert scan(store, [], when=1400).closed == 1
         assert store.list_jobs() == []
+
+
+ROLLING = sorted(set(COLLECTORS) - FULL_LIST_SOURCES)
+
+
+@pytest.mark.parametrize("source", ROLLING)
+def test_a_job_that_left_a_rolling_feed_stays_open(source):
+    # Jobicy lists about four hours of postings and Arbeitnow seven days: gone from the feed is old,
+    # not closed.
+    now = time.time()
+    with Store(":memory:") as store:
+        scan(store, [sample("1"), sample("2")], when=now, source=source)
+        assert scan(store, [sample("2")], when=now + 86400, source=source).closed == 0
+        assert len(store.list_jobs()) == 2
+        # an empty feed proves nothing either, however often it is seen
+        for hours in (30, 40, 50):
+            assert scan(store, [], when=now + hours * 3600, source=source).closed == 0
+        assert len(store.list_jobs()) == 2
+
+
+def test_a_rolling_feed_job_is_closed_once_nothing_confirmed_it_for_long():
+    now = time.time()
+    later = now + (UNSEEN_DAYS + 1) * 86400
+    with Store(":memory:") as store:
+        scan(store, [sample("gone"), sample("live"), sample("kept")], when=now, source="jobicy")
+        store.db.execute(
+            "INSERT INTO lifecycle_events(source,board,source_id,from_state,to_state,checked_at,"
+            "evidence) VALUES ('jobicy','','live','active','active',?,?)",
+            (
+                datetime.fromtimestamp(later - 86400, UTC).isoformat(),
+                json.dumps({"kind": "link_check", "verdict": "live"}),
+            ),
+        )
+        # a failed run closes nothing; a partial one may, because age does not depend on the feed
+        failed = Statistics(source="jobicy", fetched=1, errors=1)
+        assert scan(store, [sample("kept")], failed, when=later, source="jobicy").closed == 0
+        partial = Statistics(source="jobicy", fetched=1, truncated=True)
+        assert scan(store, [sample("kept")], partial, when=later, source="jobicy").closed == 1
+        states = dict(
+            store.db.execute("SELECT source_id, lifecycle_state FROM job_sources").fetchall()
+        )
+        assert states == {"gone": "closed", "live": "active", "kept": "active"}
+        evidence = store.db.execute(
+            "SELECT closure_evidence FROM job_sources WHERE source_id='gone'"
+        ).fetchone()[0]
+        assert json.loads(evidence)["reason"] == "not_confirmed_for_days"
+        # seen again: it reopens
+        scan(store, [sample("gone")], when=now + 60, source="jobicy")
+        assert len(store.list_jobs()) == 3
 
 
 def test_expiry_and_other_provider_still_active():

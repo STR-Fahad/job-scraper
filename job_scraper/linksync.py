@@ -17,6 +17,8 @@ from .linkcheck import check_links, export_links, import_results
 
 GIT_TIMEOUT = 180
 RECHECK_LIMIT = 300
+RECONFIRM_LIMIT = 60  # pages per dashboard start (2 s apart: about two minutes)
+RECONFIRM_DAYS = 30  # well before the 45-day age limit in storage
 LOG_NAME = "link_sync.log"
 
 
@@ -58,6 +60,26 @@ def _import(settings, repo):
         return "no results folder"
     report = import_results(settings, [results], apply=True)
     return {"recorded": report["recorded"], **report["summary"]}
+
+
+def _reconfirm(settings, progress=None):
+    """Re-check open feed jobs that nothing has confirmed for `RECONFIRM_DAYS`.
+
+    The nightly cloud check normally confirms them; this keeps them from reaching the storage age
+    limit (`storage.UNSEEN_DAYS`) when it has not run.
+    """
+    totals = check_links(
+        settings,
+        apply=True,
+        limit=RECONFIRM_LIMIT,
+        unconfirmed_days=RECONFIRM_DAYS,
+        progress=(
+            lambda done, total: progress("Link sync: re-confirming old open jobs", done, total)
+        )
+        if progress
+        else None,
+    )["totals"]
+    return {key: totals.get(key, 0) for key in ("checked", "live", "removed_first_check", "closed")}
 
 
 def _recheck(settings, progress=None):
@@ -117,6 +139,7 @@ def sync_links(settings, *, repo=None, now=None, progress=None) -> dict:
     say("Link sync: importing the cloud checker's results")
     _step(report, "import", lambda: _import(settings, repo))
     _step(report, "recheck_unknown", lambda: _recheck(settings, progress))
+    _step(report, "reconfirm_old", lambda: _reconfirm(settings, progress))
     say("Link sync: publishing the export")
     _step(report, "publish", lambda: _publish(settings, repo))
     return report
@@ -128,7 +151,7 @@ def summary(report) -> str:
         return f"Link sync skipped: {report['skipped']}."
     failed = [f"{k}: {v}" for k, v in report.items() if isinstance(v, str) and "failed" in v]
     closed = 0
-    for key in ("import", "recheck_unknown"):
+    for key in ("import", "recheck_unknown", "reconfirm_old"):
         value = report.get(key)
         if isinstance(value, dict):
             closed += value.get("closed", 0) or value.get("would_close", 0)

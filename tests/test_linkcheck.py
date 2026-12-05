@@ -688,3 +688,46 @@ def test_backups_are_kept_to_the_newest_few(tmp_path):
     kept = sorted(folder.glob("jobs-pre-linkcheck-*.sqlite3"))
     assert len(kept) == linkcheck.BACKUPS_KEPT
     assert kept[0].name.startswith("jobs-pre-linkcheck-20260104")
+
+
+def test_only_feed_jobs_nobody_confirmed_lately_are_reconfirmed(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from datetime import timedelta
+
+    path, settings = build(tmp_path, count=0)
+    with Store(path) as store:
+        for number, source in (
+            (1, "arbeitnow"),
+            (2, "arbeitnow"),
+            (3, "greenhouse"),
+            (4, "arbeitnow"),
+        ):
+            store.upsert(
+                job(
+                    source=source,
+                    board="acme" if source == "greenhouse" else "",
+                    source_id=str(number),
+                    title=f"Engineer {number}",
+                    source_url=gone(number),
+                )
+            )
+    old = (DAY1 - timedelta(days=40)).isoformat()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("UPDATE job_sources SET last_seen=? WHERE source_id IN ('1','2','3')", (old,))
+        # job 2 was found live by the cloud check last week; job 4 was in the feed recently
+        db.execute(
+            "INSERT INTO lifecycle_events(source,board,source_id,from_state,to_state,checked_at,"
+            "evidence) VALUES ('arbeitnow','','2','active','active',?,?)",
+            (
+                (DAY1 - timedelta(days=7)).isoformat(),
+                json.dumps({"kind": "link_check", "verdict": "live"}),
+            ),
+        )
+        db.execute("UPDATE job_sources SET last_seen=? WHERE source_id='4'", (DAY1.isoformat(),))
+        db.commit()
+    http = FakeHttp()
+    report = linkcheck.check_links(settings, http=http, now=DAY1, unconfirmed_days=30)
+    # 1: old and unconfirmed. Not 2 (confirmed live), 3 (a company board lists every job), 4 (seen)
+    assert [u for u in http.requests if not u.endswith("robots.txt")] == [gone(1)]
+    assert report["totals"]["checked"] == 1

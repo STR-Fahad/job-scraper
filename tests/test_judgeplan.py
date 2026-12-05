@@ -65,6 +65,7 @@ def test_a_judged_job_is_not_queued_again(tmp_path):
         process_jobs(store)
         matching.ensure_schema(store)
         job_id = ids_by_title(store)["Backend Python Engineer"]
+        fingerprint = matching._job_input(store, matching.candidates(store)[0])[0]
         with store.db:
             store.db.execute(
                 "INSERT INTO ai_assessments(job_id,job_identity,profile_version,profile_hash,"
@@ -75,7 +76,7 @@ def test_a_judged_job_is_not_queued_again(tmp_path):
                     "{}",
                     1,
                     "h",
-                    "f",
+                    fingerprint,
                     "claude-session-test",
                     "r",
                     "2026-12-01",
@@ -86,7 +87,15 @@ def test_a_judged_job_is_not_queued_again(tmp_path):
                 ),
             )
         plan = judgeplan.build_plan(store)
-    assert plan["jobs"] == [] and plan["counts"]["already judged"] == 1
+        assert plan["jobs"] == [] and plan["counts"]["already judged"] == 1
+        # the employer edits the posting: the verdict is for other text, so the job is planned again
+        # even when an old hand-made plan lists it
+        add(store, "1", "Backend Python Engineer", description=BODY + " Now also Django.")
+        process_jobs(store)
+        plan = judgeplan.build_plan(store, elsewhere={job_id})
+        assert [j["job_id"] for j in plan["jobs"]] == [job_id] and plan["jobs"][0]["outdated"]
+        assert plan["counts"]["of these, judged before but changed since"] == 1
+        assert judgeplan.build_plan(store, skipped={job_id})["jobs"] == []
 
 
 def test_logged_skips_ignore_parser_false_positives(tmp_path):

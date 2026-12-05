@@ -276,16 +276,24 @@ def _priorities(db, config, path) -> tuple[dict[int, int], bool]:
 
 
 def _candidates(
-    db, config, path, source, now, include_ineligible=False, min_gap=MIN_GAP, only_unknown=False
+    db,
+    config,
+    path,
+    source,
+    now,
+    include_ineligible=False,
+    min_gap=MIN_GAP,
+    only_unknown=False,
+    unconfirmed_days=None,
 ):
     rows = db.execute(
-        "SELECT source, board, source_id, job_id, lifecycle_state, "
+        "SELECT source, board, source_id, job_id, lifecycle_state, last_seen, "
         "json_extract(payload,'$.source_url') AS url, json_extract(payload,'$.title') AS title, "
         "json_extract(payload,'$.company') AS company FROM job_sources "
         "WHERE lifecycle_state IN ('active','unknown')" + (" AND source=?" if source else ""),
         (source,) if source else (),
     ).fetchall()
-    last, verdicts = {}, {}
+    last, verdicts, live = {}, {}, {}
     for key_source, board, source_id, checked_at, evidence in db.execute(
         "SELECT source, board, source_id, checked_at, evidence FROM lifecycle_events "
         "WHERE evidence LIKE '%\"link_check\"%' ORDER BY id"
@@ -295,6 +303,8 @@ def _candidates(
             if data.get("kind") == "link_check":
                 last[(key_source, board, source_id)] = checked_at
                 verdicts[(key_source, board, source_id)] = data.get("verdict")
+                if data.get("verdict") == LIVE:
+                    live[(key_source, board, source_id)] = checked_at
         except ValueError:
             continue
     tiers, scoped = _priorities(db, config, path)
@@ -305,6 +315,16 @@ def _candidates(
         tier = tiers.get(row["job_id"])
         if only_unknown and verdicts.get(key) != UNKNOWN:
             continue
+        if unconfirmed_days is not None:
+            # A feed job the feed no longer shows: confirm it before the age rule closes it.
+            from .storage import FULL_LIST_SOURCES
+
+            confirmed = max(row["last_seen"] or "", live.get(key, ""))
+            if (
+                row["source"] in FULL_LIST_SOURCES
+                or confirmed >= (now - timedelta(days=unconfirmed_days)).isoformat()
+            ):
+                continue
         if scoped and (tier is None or tier == 3):
             skipped += 1
             continue
@@ -406,6 +426,7 @@ def check_links(
     include_ineligible=False,
     only_unknown=False,
     progress=None,
+    unconfirmed_days=None,
 ) -> dict:
     """Check active job sources and report. Writes only with apply=True (after a backup).
 
@@ -435,6 +456,7 @@ def check_links(
                 now,
                 include_ineligible,
                 only_unknown=only_unknown,
+                unconfirmed_days=unconfirmed_days,
             )
             robots = Robots(http, interval)
             batch = candidates[:limit]

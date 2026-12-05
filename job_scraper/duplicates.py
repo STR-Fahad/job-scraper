@@ -25,9 +25,12 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .countries import country_code
+
 TABLE = "job_duplicates"
 MIN_SIMILARITY = 0.7
 ATS_SOURCES = frozenset({"greenhouse", "ashby", "lever"})
+SAFE_CODES = frozenset({"UK", "US", "USA", "UAE"})
 
 _COMPANY_SUFFIX = re.compile(
     r"\b(inc|incorporated|ltd|limited|llc|gmbh|ag|sa|bv|plc|corp|corporation|co|company|"
@@ -93,10 +96,22 @@ def ensure_schema(store) -> bool:
 
 
 def read_links(db) -> dict[int, int]:
-    """job id -> the job it folds under (empty when nothing is linked yet)."""
+    """job id -> the job it folds under (empty when nothing is linked yet).
+
+    Only links whose kept job still has an active posting count. The table is rewritten by
+    `process`; if the kept posting closes in between (a link check closes it), its copy must not
+    stay hidden, so such a link is ignored until the next `process` re-elects a kept job.
+    """
     if not has_table(db):
         return {}
-    return {row[0]: row[1] for row in db.execute(f"SELECT job_id, canonical_id FROM {TABLE}")}
+    return {
+        row[0]: row[1]
+        for row in db.execute(
+            f"SELECT d.job_id, d.canonical_id FROM {TABLE} d WHERE EXISTS "
+            "(SELECT 1 FROM job_sources s WHERE s.job_id=d.canonical_id "
+            "AND s.lifecycle_state='active')"
+        )
+    }
 
 
 def _ids(db, table) -> set[int]:
@@ -158,12 +173,40 @@ def _location_conflict(a, b) -> bool:
     )
 
 
+def _countries(location) -> set[str] | None:
+    """Countries a location names exactly, or None when it says worldwide or names none.
+
+    Only exact country names or codes count (no city or fuzzy guesses); "Remote, Poland" names PL.
+    """
+    text = " ".join(location)
+    if not text.strip() or _WORLDWIDE.search(text):
+        return None
+    found = set()
+    for part in re.split(r"[,;/|()\n]| - | – ", text):
+        part = part.strip()
+        # Two- and three-letter codes are often states or regions ("CA", "DE" in "Remote, CA, US");
+        # only a few unmistakable ones are read as countries.
+        if not part or (len(part) <= 3 and part.upper() not in SAFE_CODES):
+            continue
+        code = country_code(part)
+        if code:
+            found.add(code)
+    return found or None
+
+
+def _country_conflict(a, b) -> bool:
+    """Both name countries and none is shared: the same title posted for two countries."""
+    left, right = _countries(a["location"]), _countries(b["location"])
+    return bool(left and right and not left & right)
+
+
 def find_links(db) -> tuple[list[dict], dict]:
     """(links, stats) for the active jobs in `db`. Pure: reads only."""
     groups = defaultdict(list)
     for member in _members(db):
         groups[member["key"]].append(member)
-    links, stats = [], {"groups": 0, "linked": 0, "kept_apart_locations": 0}
+    links = []
+    stats = {"groups": 0, "linked": 0, "kept_apart_locations": 0, "kept_apart_countries": 0}
     for members in groups.values():
         if len(members) < 2:
             continue
@@ -180,6 +223,9 @@ def find_links(db) -> tuple[list[dict], dict]:
                         continue
                     if not (member["ats"] or chosen["ats"]) and _location_conflict(member, chosen):
                         stats["kept_apart_locations"] += 1
+                        continue
+                    if _country_conflict(member, chosen):  # also against a company board
+                        stats["kept_apart_countries"] += 1
                         continue
                     target = (chosen, score)
                     break

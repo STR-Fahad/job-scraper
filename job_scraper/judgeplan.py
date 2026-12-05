@@ -2,7 +2,8 @@
 
 The judge reads the full posting, which is slow, so the cheap filters run first. A job is left out
 of the plan when it:
-  * already has a session judgment or was logged as skipped,
+  * already has a session judgment of its current text, or was logged as skipped (a job whose
+    text or status changed after it was judged has no valid verdict, so it is planned again),
   * is a copy of another source's posting (`duplicates`: linked by `process`, folded under the
     job it copies, which is judged instead),
   * has a senior-type title (staff, lead, manager, architect, ...), see `decision.SENIOR_TITLE`,
@@ -73,22 +74,24 @@ def tier(title) -> int:
 
 def build_plan(store, *, skipped=frozenset(), elsewhere=frozenset()) -> dict:
     """The jobs to judge, in order, and how many each filter removed."""
-    judged = {
-        row[0]
-        for row in store.db.execute(
-            "SELECT DISTINCT job_id FROM ai_assessments WHERE model LIKE ?", (MODEL_PREFIX + "%",)
-        )
-    }
+    judged: dict[int, set[str]] = {}
+    for job_id, fingerprint in store.db.execute(
+        "SELECT DISTINCT job_id, job_fingerprint FROM ai_assessments WHERE model LIKE ?",
+        (MODEL_PREFIX + "%",),
+    ):
+        judged.setdefault(job_id, set()).add(fingerprint)
     copies = read_links(store.db)
     left_out, rows = Counter(), []
     for job in matching.candidates(store):
         left_out["population"] += 1
         job_id = job["job_id"]
-        if job_id in judged:
+        fingerprint = matching._job_input(store, job)[0] if job_id in judged else None
+        outdated = fingerprint is not None and fingerprint not in judged[job_id]
+        if job_id in judged and not outdated:
             left_out["already judged"] += 1
         elif job_id in skipped:
             left_out["logged as skipped"] += 1
-        elif job_id in elsewhere:
+        elif job_id in elsewhere and not outdated:  # an old plan covers the old text only
             left_out["already in an older plan"] += 1
         elif job_id in copies:
             left_out["copy of another source's job"] += 1
@@ -109,6 +112,7 @@ def build_plan(store, *, skipped=frozenset(), elsewhere=frozenset()) -> dict:
                 rows.append(
                     {
                         "job_id": job_id,
+                        "outdated": fingerprint if outdated else None,
                         "title": job["title"],
                         "company": job["company"],
                         "workplace": payload.get("workplace_type", "unknown"),
@@ -117,6 +121,7 @@ def build_plan(store, *, skipped=frozenset(), elsewhere=frozenset()) -> dict:
                 )
     rows.sort(key=lambda r: (r["tier"], r["workplace"] != "remote", r["job_id"]))
     left_out["to judge"] = len(rows)
+    left_out["of these, judged before but changed since"] = sum(bool(r["outdated"]) for r in rows)
     return {"jobs": rows, "counts": dict(left_out), "tiers": dict(Counter(r["tier"] for r in rows))}
 
 
