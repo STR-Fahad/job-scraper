@@ -20,28 +20,6 @@ from .experience import (
 EVIDENCE_VERSION = "evidence-v12"
 MAX_SEGMENT_CHARS = 420
 KINDS = ("req", "pref", "exp", "duty", "match", "transfer", "missing", "eligibility", "unresolved")
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "findings": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "kind": {"type": "string"},
-                    "text": {"type": "string"},
-                    "job_evidence_id": {"type": "string"},
-                },
-                "required": [
-                    "kind",
-                    "text",
-                    "job_evidence_id",
-                ],
-            },
-        }
-    },
-    "required": ["findings"],
-}
 YEAR_RANGE = re.compile(r"\b(\d+(?:\.\d+)?)\s*[-–]\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)\b", re.I)
 YEARS = re.compile(r"\b(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b", re.I)
 TECH_TERMS = re.compile(
@@ -180,7 +158,7 @@ class ReferencedFinding(BaseModel):
     profile_evidence_id: str | None
     candidate_skill_id: str | None
     explanation: str | None = Field(default=None, max_length=400)
-    # Accepted for local legacy fixtures; omitted from the Gemini schema and never trusted.
+    # Accepted for local legacy fixtures; never trusted.
     matched: bool | None = None
 
 

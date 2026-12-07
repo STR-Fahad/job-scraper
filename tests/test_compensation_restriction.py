@@ -3,18 +3,17 @@
 Every profile and assessment here is synthetic; nothing is sent to Gemini.
 """
 
-import json
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
+from assessing import assess
 from test_storage import job
 
 from job_scraper import matching
 from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
 from job_scraper.config import MatchingConfig
 from job_scraper.evidence import EvidenceError, build_segments, build_skill_catalog
-from job_scraper.matching import analyze, ensure_schema, results
+from job_scraper.matching import ensure_schema
 from job_scraper.processing import process_jobs
 from job_scraper.requirements import (
     VERSION,
@@ -273,8 +272,7 @@ def test_module_two_decisions_are_independent_of_requirement_classification():
     assert result.status != "ELIGIBLE"
 
 
-def test_mocked_job_2932_assessment_saves_hits_cache_and_never_sends_the_profile(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-only")
+def test_job_2932_assessment_saves_and_stays_unverified():
     profile = CandidateProfile(
         experience=[ProfileEntry(text="SYNTHETIC-MARKER Built Ruby on Rails APIs")],
         skills=["Ruby", "Git"],
@@ -299,32 +297,15 @@ def test_mocked_job_2932_assessment_saves_hits_cache_and_never_sends_the_profile
                 "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
                 ("2026-11-04", 1, profile_hash(profile), profile_json(profile)),
             )
-        items = extract_requirements(GITLAB)
-        sent = []
-
-        def respond(**kwargs):
-            sent.append(kwargs["contents"])
-            request = json.loads(kwargs["contents"])
-            assert list(request) == ["requirements"]
-            return MagicMock(
-                text=gitlab_response(items).model_dump_json(),
-                usage_metadata=None,
-            )
-
-        factory = MagicMock()
-        method = factory.return_value.__enter__.return_value.models.generate_content
-        method.side_effect = respond
-        config = MatchingConfig(retries=0, max_requests_per_run=1)
-        first = analyze(store, config, live=True, job_id=1, client_factory=factory)
-        assert first["requests"] == 1 and first["saved"] == 1 and not first["failures"]
-        assert "SYNTHETIC-MARKER" not in sent[0]
-        record = results(store, config, job_id=1)[0]
+        record = assess(
+            store,
+            MatchingConfig(),
+            lambda items: gitlab_response(items).model_dump()["items"],
+            job_id=1,
+        )
         stored = {x["requirement_id"]: x for x in record["result"]["requirement_classifications"]}
         assert [p["kind"] for p in stored["R034"]["parts"]] == ["nonreq"]
         assert record["eligibility_status"] == "UNVERIFIED"
-        again = analyze(store, config, live=True, job_id=1, client_factory=factory)
-        assert again["cached"] == 1 and again["requests"] == 0
-        assert method.call_count == 1
 
 
 MANDATORY_HIRING = [

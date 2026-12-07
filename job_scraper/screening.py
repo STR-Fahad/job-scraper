@@ -243,6 +243,47 @@ def provider_location_state(regions: list[str]) -> str:
     return "INELIGIBLE" if states and set(states) == {"INELIGIBLE"} else "UNVERIFIED"
 
 
+# The candidate is willing to relocate when an employer sponsors the visa or helps with the move
+# (decided 2026-12-07). Such an offer turns a country condition from a blocker into a question.
+RELOCATION_OFFER = re.compile(
+    r"\bvisa sponsorship (?:is |will be )?(?:available|offered|provided|possible|supported)"
+    r"|\b(?:we|the company|our company) (?:can|will|do|are able to|offer to) (?:provide |offer )?"
+    r"(?:visa |work permit )?sponsor"
+    r"|\b(?:offer|offering|provide|providing|including) (?:full |complete )?(?:visa|work permit) "
+    r"(?:sponsorship|support|assistance)"
+    r"|\bsponsor(?:ship)? (?:for |of )?(?:your |a |the )?(?:work )?(?:visa|work permit)"
+    r"|\brelocation (?:support|package|assistance|bonus|allowance|budget|stipend|help)"
+    r"|\brelocation (?:is |will be )?(?:available|offered|provided|covered|supported)"
+    r"|\b(?:help|support|assist) (?:you )?(?:with )?(?:your )?relocat",
+    re.I,
+)
+# Any of these anywhere in the posting means no offer, whatever else it says.
+NO_RELOCATION_OFFER = re.compile(
+    r"\b(?:unable|not able) to (?:provide |offer )?(?:visa )?sponsor"
+    r"|\b(?:do|does|will|can|are|is)(?: not|n't) (?:currently )?(?:provide |offer |able to )?"
+    r"(?:visa |immigration |work permit )?sponsor"
+    r"|\bno (?:visa |work permit |immigration )?sponsorship"
+    r"|\bsponsorship (?:is )?not (?:available|offered|provided|possible)"
+    r"|\bwithout (?:the need for )?(?:current or future |now or in the future )?(?:visa )?sponsorship"
+    r"|\b(?:no|not|cannot|can't|unable to) (?:offer |provide |support |cover )?relocation"
+    r"|\brelocation (?:is )?not (?:available|offered|provided|covered|supported)",
+    re.I,
+)
+NEGATION = re.compile(
+    r"\b(?:no|not|unable|cannot|can't|won't|don't|doesn't|isn't|unfortunately)\b", re.I
+)
+
+
+def relocation_offer(text: str) -> str | None:
+    """The clause that offers visa sponsorship or relocation help, or None (also on any refusal)."""
+    if not text or NO_RELOCATION_OFFER.search(text):
+        return None
+    for clause in clauses(text):
+        if RELOCATION_OFFER.search(clause) and not NEGATION.search(clause):
+            return clause[:300]
+    return None
+
+
 def geography(job):
     territorial, schedules = [], []
     regions = home_based_regions(job)
@@ -333,6 +374,17 @@ def geography(job):
     states = {item.status for item in territorial}
     if "INELIGIBLE" in states and "ELIGIBLE" not in states:
         country.status = "INELIGIBLE"
+        offer = relocation_offer(job.description)
+        if offer:
+            # A country or office condition can be met by moving, which the candidate accepts.
+            country.status = "UNVERIFIED"
+            country.reason = (
+                "The job is limited to other countries, but the posting offers visa sponsorship "
+                "or relocation help"
+            )
+            country.evidence.append(
+                Evidence(field="description", quote=offer, rule="relocation_offered")
+            )
     return requirements(
         [country, *schedules], "Country eligibility and schedule are independent requirements"
     )
@@ -796,9 +848,18 @@ def workplace(job):
             conflict=True,
         )
     # A concrete attendance obligation outweighs a provider's generic remote flag.
-    return requirements(
+    decision = requirements(
         [provider, *mandatory], "Only fully remote roles fit the workplace preference"
     )
+    offer = relocation_offer(job.description) if decision.status == "INELIGIBLE" else None
+    if offer:
+        # Office work after a sponsored move is acceptable to the candidate.
+        decision.status = "UNVERIFIED"
+        decision.reason = "Office attendance is required, but the posting offers visa sponsorship or relocation help"
+        decision.evidence.append(
+            Evidence(field="description", quote=offer, rule="relocation_offered")
+        )
+    return decision
 
 
 def classify(job: Job) -> Classification:

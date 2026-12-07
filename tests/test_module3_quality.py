@@ -2,9 +2,9 @@
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
+from assessing import assess
 from test_storage import job
 
 from job_scraper import matching
@@ -12,7 +12,7 @@ from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, 
 from job_scraper.config import MatchingConfig
 from job_scraper.evidence import EvidenceError, build_segments, build_skill_catalog
 from job_scraper.experience import compare, parse_requirement
-from job_scraper.matching import analyze, ensure_schema, results
+from job_scraper.matching import ensure_schema
 from job_scraper.processing import process_jobs
 from job_scraper.requirements import (
     VERSION,
@@ -184,8 +184,7 @@ def test_footer_eligibility_label_is_normalized_and_traced():
     assert all(f["job_evidence_id"] != "R003" or f["kind"] != "eligibility" for f in findings)
 
 
-def test_saved_assessment_keeps_the_original_label_and_records_the_normalization(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-only")
+def test_saved_assessment_keeps_the_original_label_and_records_the_normalization():
     from test_compensation_restriction import gitlab_response
 
     inventory = extract_requirements(GITLAB)
@@ -214,13 +213,9 @@ def test_saved_assessment_keeps_the_original_label_and_records_the_normalization
                 "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
                 ("2026-11-04", 1, profile_hash(profile), profile_json(profile)),
             )
-        factory = MagicMock()
-        method = factory.return_value.__enter__.return_value.models.generate_content
-        method.return_value = MagicMock(text=response.model_dump_json(), usage_metadata=None)
-        config = MatchingConfig(retries=0, max_requests_per_run=1)
-        outcome = analyze(store, config, live=True, job_id=1, client_factory=factory)
-        assert outcome["saved"] == 1 and not outcome["failures"]
-        saved = results(store, config, job_id=1)[0]["result"]
+        saved = assess(store, MatchingConfig(), lambda _: response.model_dump()["items"], job_id=1)[
+            "result"
+        ]
     original = {c["requirement_id"]: c for c in saved["requirement_classifications"]}
     assert [p["kind"] for p in original["R051"]["parts"]] == ["nonreq"]  # the model's own label
     assert [n["rule"] for n in saved["classification_normalizations"]] == [

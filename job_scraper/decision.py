@@ -4,7 +4,7 @@ Module 2 is the preliminary screen: a definite INELIGIBLE never reaches Module 3
 For the remaining jobs (Module 2 UNVERIFIED or ELIGIBLE) this module turns a current,
 validated assessment into ELIGIBLE / INELIGIBLE / UNVERIFIED *suitability for applying*.
 
-It is a pure function of a ranking row: no database write, no Gemini request, no change
+It is a pure function of a ranking row: no database write, no API request, no change
 to Module 2, profiles or assessments. It does NOT establish that an employer can hire a
 person in Pakistan; that stays the separate Module 2 status carried along unchanged.
 

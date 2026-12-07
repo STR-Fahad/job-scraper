@@ -50,12 +50,17 @@ def test_the_plan_applies_every_cheap_filter_and_orders_by_tier(tmp_path):
         titles = ids_by_title(store)
         plan = judgeplan.build_plan(store, skipped={titles["Backend Developer Python"]})
     queued = [j["title"] for j in plan["jobs"]]
-    assert queued == ["Backend Python Engineer", "Platform Specialist", "Site Reliability Engineer"]
-    assert [j["tier"] for j in plan["jobs"]] == [1, 2, 3]
+    assert queued == [
+        "Backend Python Engineer",
+        "Python Developer",  # a very long description is judged like any other
+        "Platform Specialist",
+        "Site Reliability Engineer",
+    ]
+    assert [j["tier"] for j in plan["jobs"]] == [1, 1, 2, 3]
     counts = plan["counts"]
     assert counts["senior title"] == 1 and counts["not English"] == 1
-    assert counts["description too long"] == 1 and counts["logged as skipped"] == 1
-    assert counts["to judge"] == 3 and plan["tiers"] == {1: 1, 2: 1, 3: 1}
+    assert counts["logged as skipped"] == 1
+    assert counts["to judge"] == 4 and plan["tiers"] == {1: 2, 2: 1, 3: 1}
 
 
 def test_a_judged_job_is_not_queued_again(tmp_path):

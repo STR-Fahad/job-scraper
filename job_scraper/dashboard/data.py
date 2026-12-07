@@ -183,6 +183,8 @@ def build_snapshot(path, config) -> Snapshot:
             },
             "relevant": relevant,
             "experience": _experience_text(classification),
+            # Module 2 kept it because the posting offers visa sponsorship or relocation help.
+            "relocation": "relocation_offered" in json.dumps(classification or {}),
             **_assessment_view(entry),
         }
         rows.append(row)

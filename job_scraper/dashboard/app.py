@@ -1,4 +1,4 @@
-"""Local WSGI application and server. Loopback only; no telemetry; never calls Gemini.
+"""Local WSGI application and server. Loopback only; no telemetry.
 
 Pages are read-only views over SQLite. The only writes are the user's own application
 tracking (`tracking`) and appended manual eligibility reviews (`reviews`), both through the

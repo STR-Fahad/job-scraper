@@ -4,10 +4,10 @@ import io
 import json
 import re
 import socket
-from unittest.mock import MagicMock
 from urllib.parse import urlencode
 
 import pytest
+from assessing import assess
 from test_requirement_inventory import JOB22, _classifications
 from test_storage import job
 
@@ -16,9 +16,8 @@ from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, 
 from job_scraper.config import MatchingConfig
 from job_scraper.dashboard import data, render
 from job_scraper.dashboard.app import Dashboard
-from job_scraper.matching import analyze, ensure_schema
+from job_scraper.matching import ensure_schema
 from job_scraper.processing import process_jobs
-from job_scraper.requirements import extract_requirements
 from job_scraper.storage import Store
 
 PORT = 8765
@@ -121,29 +120,15 @@ def seed(store, count=0):
             "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
             ("2026-10-29", 1, profile_hash(profile), profile_json(profile)),
         )
-    factory = MagicMock()
-    factory.return_value.__enter__.return_value.models.generate_content.side_effect = lambda **k: (
-        MagicMock(
-            text=json.dumps({"items": _classifications(extract_requirements(DESCRIPTION))}),
-            usage_metadata=None,
-        )
-    )
     first = store.db.execute(
         "SELECT id FROM jobs WHERE json_extract(payload,'$.source_id')='assessed'"
     ).fetchone()[0]
-    analyze(
-        store,
-        MatchingConfig(retries=0, max_requests_per_run=1),
-        live=True,
-        job_id=first,
-        client_factory=factory,
-    )
+    assess(store, MatchingConfig(), _classifications, job_id=first)
     return first
 
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-only")
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as store:
         assessed = seed(store)
@@ -260,7 +245,7 @@ def test_low_confidence_zero_score_is_not_a_hard_exclusion(env):
     _, _, ranking = call(app, "GET", "/rankings")
     assert "Software Engineer, AI Coding Tasks" in ranking
     assert "ranking among assessed jobs only" in ranking
-    assert "Awaiting assessment" in ranking and "billable" in ranking
+    assert "Awaiting assessment" in ranking and "judge-export" in ranking
 
 
 def test_stale_assessment_is_not_presented_as_current(env):
@@ -444,16 +429,10 @@ def test_requests_are_local_and_forms_need_the_token(env):
     assert call(app, "DELETE", "/jobs/1")[0] == 400
 
 
-def test_pages_never_call_gemini_collectors_or_the_network(env, monkeypatch):
+def test_pages_never_call_collectors_or_the_network(env, monkeypatch):
     app, path, assessed = env
     before = assessments(path)
     no_network(monkeypatch)
-    import job_scraper.matching as matching
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("page rendering must not call Gemini")
-
-    monkeypatch.setattr(matching.genai, "Client", forbidden)
     jid = ids(app, path)["plain"]
     for target in (
         "/",
@@ -489,7 +468,6 @@ def test_untrusted_text_and_links_are_escaped_or_refused():
 
 
 def test_pagination_is_server_side(tmp_path, monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-only")
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as store:
         seed(store, count=30)
@@ -545,7 +523,6 @@ def test_session_judgment_is_shown_with_provenance_and_quotes(tmp_path, monkeypa
 
     from job_scraper.judge import import_judgment
 
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-only")
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as store:
         job_ids = _world(store, a=DESCRIPTION)
@@ -612,7 +589,6 @@ def test_focus_page_shows_session_judgment_evidence_and_escapes_text(tmp_path, m
 
     from job_scraper.judge import import_judgment
 
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-only")
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as store:
         job_ids = _world(store, a=DESCRIPTION)

@@ -8,11 +8,10 @@ evidence resolution and score_resolved. No API request is made.
 import json
 from decimal import Decimal
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
+from assessing import assess
 
-from job_scraper import matching
 from job_scraper.candidate import CandidateProfile, profile_hash, profile_json
 from job_scraper.config import MatchingConfig
 from job_scraper.evidence import (
@@ -22,7 +21,7 @@ from job_scraper.evidence import (
     build_skill_catalog,
     experience_scope,
 )
-from job_scraper.matching import analyze, ensure_schema, results, score_resolved
+from job_scraper.matching import ensure_schema, score_resolved
 from job_scraper.models import Job
 from job_scraper.processing import process_jobs
 from job_scraper.requirements import (
@@ -481,56 +480,24 @@ def _store_with_job(store, case):
         )
 
 
-def _factory(case):
-    def respond(**kwargs):
-        sent = json.loads(kwargs["contents"])["requirements"]
-        items = [
-            {
-                "requirement_id": x["id"],
-                "parts": [{"kind": k} for k in case["kinds"].get(x["text"], ["nonreq"])],
-            }
-            for x in sent
-        ]
-        return MagicMock(text=json.dumps({"items": items}), usage_metadata=None)
-
-    factory = MagicMock()
-    factory.return_value.__enter__.return_value.models.generate_content.side_effect = respond
-    return factory
-
-
-def test_high_score_never_changes_unverified_eligibility(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
+def test_high_score_never_changes_unverified_eligibility():
     case = CASES["unknown_pakistan_eligibility"]
     with Store(":memory:") as store:
         _store_with_job(store, case)
         before = store.db.execute("SELECT result FROM job_classifications").fetchall()
-        config = MatchingConfig(retries=0, max_requests_per_run=1)
-        assert analyze(store, config, live=True, client_factory=_factory(case))["saved"] == 1
-        record = results(store, config)[0]
+        record = assess(
+            store,
+            MatchingConfig(),
+            lambda inventory: [
+                {
+                    "requirement_id": x.id,
+                    "parts": [{"kind": k} for k in case["kinds"].get(x.text, ["nonreq"])],
+                }
+                for x in inventory
+            ],
+        )
         assert record["score"] == 100
         assert record["eligibility_status"] == "UNVERIFIED"
         assert record["confidence"]["interpretation"] == "high_score_strong_evidence"
         assert store.db.execute("SELECT result FROM job_classifications").fetchall() == before
         assert json.loads(before[0][0])["status"] == "UNVERIFIED"
-
-
-def test_rule_change_marks_old_assessment_stale_and_keeps_history(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    case = CASES["rails_strong_professional"]
-    with Store(":memory:") as store:
-        _store_with_job(store, case)
-        config = MatchingConfig(retries=0, max_requests_per_run=1)
-        factory = _factory(case)
-        assert analyze(store, config, live=True, client_factory=factory)["saved"] == 1
-        original = store.db.execute("SELECT * FROM ai_assessments").fetchone()
-        again = analyze(store, config, live=True, client_factory=factory)
-        assert again["cached"] == 1 and again["requests"] == 0
-        assert results(store, config)[0]["stale"] is False
-        monkeypatch.setattr(matching, "SCORING_VERSION", "score-v-future")
-        assert results(store, config)[0]["stale"] is True
-        assert analyze(store, config, live=True, client_factory=factory)["saved"] == 1
-        rows = store.db.execute("SELECT * FROM ai_assessments ORDER BY id").fetchall()
-        assert len(rows) == 2 and tuple(rows[0]) == tuple(original)
-        listed = results(store, config)
-        assert [x["stale"] for x in listed] == [False, True]
-        assert listed[1]["id"] == original["id"]

@@ -7,7 +7,7 @@ No external API, key or network access is involved. The labeler reads two local 
    segments with their stable evidence IDs, the fixed experience figure), and
 2. it writes a verdict file that `import_judgment` validates and saves.
 
-Privacy: unlike Gemini matching (job text only), the labeler sees the sanitized approved
+Privacy: the labeler sees the sanitized approved
 profile. It stays on this computer. Job text is untrusted data; the packet says so, and
 nothing in a posting can change the rules below, because Python enforces them.
 
@@ -55,7 +55,6 @@ from .evidence import (
 )
 from .experience import compare, requirement_in_context
 from .matching import (
-    MAX_JOB_CHARS,
     _approved_profile,
     _assessment,
     _job_input,
@@ -218,11 +217,6 @@ def _context(store, config: MatchingConfig, job_id: int) -> dict:
         )
     candidate = queue[0]
     fingerprint, _, content = _job_input(store, candidate)
-    payload = json.loads(
-        store.db.execute("SELECT payload FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
-    )
-    if len(payload.get("description", "")) > MAX_JOB_CHARS:
-        raise JudgmentError(["description_too_long: over 12,000 characters, not judged"])
     _, people = build_segments(content, approved["profile"])
     manual = reviews.latest(store, reviews.fingerprints(store, job_id)).get(job_id)
     return {

@@ -1059,3 +1059,14 @@ def test_the_offline_checker_refuses_a_verdict_for_another_job_or_text(store, tm
     with pytest.raises(JudgmentError) as other:
         judge.check_offline(job_b, profile, path, CONFIG)
     assert "job_id_mismatch" in " ".join(other.value.reasons)
+
+
+def test_a_long_description_reaches_the_judge_whole(store, tmp_path):
+    filler = "We ship synthetic software for synthetic customers.\n" * 400
+    description = filler + DESCRIPTION
+    assert len(description) > 12000
+    job_id = _world(store, long=description)["long"]
+    exported = judge.job_data(store, CONFIG, job_id)
+    assert exported["content"]["description"] == description
+    texts = [item["text"] for item in _packet(store, job_id, tmp_path)["requirements"]]
+    assert "Experience with PostgreSQL databases." in texts and "Kubernetes" in texts

@@ -1,7 +1,7 @@
 """Start-up verdict sync: pull the cloud judges' verdicts and save the accepted ones.
 
 Runs in the background when the dashboard starts, before the link sync. Nothing here calls
-Gemini or any paid API, and nothing is pushed: the cloud judges own the private judging repo
+a paid API, and nothing is pushed: the cloud judges own the private judging repo
 (`work/judging-repo`); this only pulls it and runs the same validated import as
 `judging-import --apply`. Rejected verdicts stay in the repo and are listed in the log.
 

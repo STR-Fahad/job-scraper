@@ -2,6 +2,14 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-07 — Gemini removed (uncommitted; full pytest 1172 passed, Ruff clean, on the same tree)
+
+Removed `gemini.py`, `gemini-check`, `match analyze/rescore/results`, the key setup script, the `google-genai` dependency and the `[matching]` request settings. Saved assessments are untouched. All 26,914 job fingerprints and the rule hash are identical before and after, so saved verdicts stay valid. Gemini-only tests were deleted; scoring tests now save through `tests/assessing.py`. Older entries below that mention Gemini are history.
+
+## 2026-12-07 — Judges get long descriptions too (uncommitted; full pytest 1205 passed, Ruff and pip check clean, on a tree that also held other uncommitted relocation changes)
+
+Judge exports and `judging-plan` no longer refuse or leave out descriptions over 12,000 characters. Job fingerprints are unchanged, so saved verdicts stay valid. 306 stored jobs are over the old limit (279 active, longest 21,811 characters). Not yet run: a real export or cloud judging of one of them.
+
 ## 2026-12-05 — Full audit; rolling-feed closures and outdated verdicts fixed; data repaired (code commit `5774e07`, tag `rolling-feed-closure-outdated-verdicts-audit`; tests 1186 passed, Ruff clean)
 
 | Item | Result |

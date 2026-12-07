@@ -1,32 +1,24 @@
+import hashlib
 import json
 from unittest.mock import MagicMock
 
 import pytest
-from google.genai import errors
+from assessing import assess
 
 from job_scraper import candidate
 from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
 from job_scraper.config import MatchingConfig
 from job_scraper.matching import (
-    GEMINI_RESPONSE_SCHEMA,
-    AnalysisSignals,
-    Finding,
-    GeminiFindings,
-    Requirement,
-    _safe_label,
-    _signals_from_findings,
-    analyze,
+    _job_input,
     approve_profile,
     candidates,
     ensure_schema,
     export_profile,
     latest_profile,
-    results,
-    score,
-    validate_evidence,
 )
 from job_scraper.models import Job
 from job_scraper.processing import process_jobs
+from job_scraper.requirements import ClassifiedRequirements
 from job_scraper.storage import Store
 
 
@@ -57,89 +49,6 @@ def _job(source_id="one", description=None):
         attribution="Synthetic",
         attribution_url="https://example.com",
     )
-
-
-def _signals():
-    return AnalysisSignals(
-        required_skills=[
-            Requirement(
-                text="Python", job_excerpt="Required Python", matched=True, profile_excerpt="Python"
-            )
-        ],
-        preferred_skills_projects=[],
-        experience_requirements=[
-            Requirement(
-                text="1 year experience",
-                job_excerpt="1 year experience",
-                matched=True,
-                profile_excerpt="Software engineer",
-            )
-        ],
-        responsibilities=[
-            Requirement(
-                text="Build Python APIs",
-                job_excerpt="Build Python APIs",
-                matched=True,
-                profile_excerpt="Software engineer using Python APIs",
-            )
-        ],
-        matching_qualifications=[],
-        transferable_experience=[],
-        missing_qualifications=[],
-        eligibility_evidence=[],
-        unresolved_requirements=[],
-    )
-
-
-def _findings():
-    return GeminiFindings(
-        findings=[
-            Finding(
-                kind="req",
-                text="Python",
-                job_excerpt="Required Python",
-                matched=True,
-                profile_excerpt="Python",
-            ),
-            Finding(
-                kind="exp",
-                text="1 year experience",
-                job_excerpt="1 year experience",
-                matched=True,
-                profile_excerpt="Software engineer",
-            ),
-            Finding(
-                kind="duty",
-                text="Build Python APIs",
-                job_excerpt="Build Python APIs",
-                matched=True,
-                profile_excerpt="Software engineer using Python APIs",
-            ),
-        ]
-    )
-
-
-def _referenced_response(*, bad_claim=False):
-    def generate_content(**kwargs):
-        sent = json.loads(kwargs["contents"])
-        items = sent["requirements"]
-        assignments = []
-        for item in items:
-            parts = []
-            if "Required Python" in item["text"]:
-                parts = [
-                    {"kind": "req"},
-                    {"kind": "exp"},
-                    {"kind": "duty"},
-                ]
-                if bad_claim:
-                    parts[0]["skills"] = ["Python Universe"]
-            else:
-                parts = [{"kind": "nonreq"}]
-            assignments.append({"requirement_id": item["id"], "parts": parts})
-        return MagicMock(text=json.dumps({"items": assignments}), usage_metadata=None)
-
-    return generate_content
 
 
 def _approve(store, tmp_path):
@@ -201,41 +110,7 @@ def test_profile_approval_requires_review_and_rejects_pii(tmp_path):
             approve_profile(store, malicious)
 
 
-def test_scoring_math_and_evidence_validation():
-    signals = _signals()
-    assert _signals_from_findings(_findings()) == signals
-    assert score(signals, MatchingConfig())["score"] == 85
-    validate_evidence(signals, _job().description, profile_json(_profile()))
-    signals.required_skills[0].profile_excerpt = "invented qualification"
-    with pytest.raises(ValueError, match="Unsupported profile"):
-        validate_evidence(signals, _job().description, profile_json(_profile()))
-
-
-def test_safe_evidence_diagnostics_redact_contact_like_values():
-    assert _safe_label("Python") == "Python"
-    assert _safe_label("person@example.com") == "redacted"
-    assert _safe_label("P-" + "a" * 12, "P") == "P-" + "a" * 12
-    assert _safe_label("P-person@example.com", "P") == "invalid_format"
-
-
-def test_evidence_handles_line_breaks_without_joining_fields():
-    signals = _signals()
-    signals.required_skills[0].job_excerpt = "Required Python"
-    job = json.dumps({"description": "Required\nPython. Build Python APIs. 1 year experience."})
-    validate_evidence(signals, job, profile_json(_profile()))
-    split_fields = json.dumps(
-        {"a": "Required", "b": "Python. Build Python APIs. 1 year experience."}
-    )
-    with pytest.raises(ValueError, match="Unsupported job evidence"):
-        validate_evidence(signals, split_fields, profile_json(_profile()))
-
-
-def test_fractional_scoring_and_weight_validation():
-    signals = _signals()
-    signals.required_skills.append(
-        Requirement(text="Ruby", job_excerpt="Required Ruby", matched=False, profile_excerpt=None)
-    )
-    assert score(signals, MatchingConfig())["score"] == 65
+def test_weights_must_total_one_hundred():
     with pytest.raises(ValueError, match="total 100"):
         MatchingConfig(weights={"required_skills": 30})
 
@@ -277,147 +152,7 @@ def test_prefilter_keeps_plausible_role_without_module2_category():
         assert candidates(store)
 
 
-def test_offline_default_and_live_cache_staleness(monkeypatch, tmp_path):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    with Store(":memory:") as store:
-        store.upsert(_job())
-        process_jobs(store)
-        _approve(store, tmp_path)
-        client = MagicMock()
-        client.return_value.__enter__.return_value.models.generate_content.side_effect = (
-            _referenced_response()
-        )
-        factory = client
-        cfg = MatchingConfig(max_requests_per_run=1, retries=0)
-        assert analyze(store, cfg, client_factory=factory)["requests"] == 0
-        first = analyze(store, cfg, live=True, client_factory=factory)
-        assert first["saved"] == 1
-        assert first["requests"] == 1
-        call_config = (
-            factory.return_value.__enter__.return_value.models.generate_content.call_args.kwargs[
-                "config"
-            ]
-        )
-        assert call_config.response_json_schema == GEMINI_RESPONSE_SCHEMA
-        assert call_config.response_schema is None
-        # Every applicable requirement matched; the posting states no preferences.
-        assert results(store, cfg)[0]["score"] == 100
-        assert results(store, cfg)[0]["result"]["raw_score"] == 85
-        assert results(store, cfg)[0]["eligibility_status"] == "UNVERIFIED"
-        again = analyze(store, cfg, live=True, client_factory=factory)
-        assert again["cached"] == 1 and again["requests"] == 0
-        store.upsert(_job(description=_job().description + " More Python work."))
-        assert results(store, cfg)[0]["stale"]
-        changed = analyze(store, cfg, live=True, client_factory=factory)
-        assert changed["saved"] == 1
-        assert store.db.execute("SELECT count(*) FROM ai_assessments").fetchone()[0] == 2
-        reweighted = MatchingConfig(
-            max_requests_per_run=1,
-            retries=0,
-            weights={
-                "required_skills": 50,
-                "experience": 20,
-                "role_alignment": 20,
-                "preferred_projects": 10,
-            },
-        )
-        assert results(store, reweighted)[0]["stale"]
-        assert analyze(store, reweighted, live=True, client_factory=factory)["saved"] == 1
-        revised = tmp_path / "revised.json"
-        data = _profile().model_dump()
-        data["skills"].append("SQL")
-        revised.write_text(json.dumps(data), encoding="utf-8")
-        approve_profile(store, revised)
-        assert results(store, reweighted)[0]["stale"]
-        with store.db:
-            store.db.execute(
-                "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
-                ("2026-01-02", 0, profile_hash(_profile()), profile_json(_profile())),
-            )
-        with pytest.raises(ValueError, match="newer draft"):
-            analyze(store, reweighted, live=True, client_factory=factory)
-
-
-def test_api_failure_and_invalid_output_do_not_save(monkeypatch, tmp_path):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    with Store(":memory:") as store:
-        store.upsert(_job())
-        process_jobs(store)
-        _approve(store, tmp_path)
-        factory = MagicMock()
-        method = factory.return_value.__enter__.return_value.models.generate_content
-        method.side_effect = errors.APIError(429, {"error": {"message": "synthetic-key"}})
-        failed = analyze(store, MatchingConfig(retries=0), live=True, client_factory=factory)
-        assert failed["failures"][0]["error_category"] == "quota"
-        assert "synthetic-key" not in str(failed)
-        method.side_effect = None
-        method.return_value.text = '{"required_skills": []}'
-        invalid = analyze(store, MatchingConfig(retries=0), live=True, client_factory=factory)
-        assert invalid["failures"][0]["error_category"] == "invalid_response"
-        assert invalid["failures"][0]["failure_stage"] == "schema_validation"
-        method.side_effect = _referenced_response(bad_claim=True)
-        rejected = analyze(store, MatchingConfig(retries=0), live=True, client_factory=factory)
-        assert rejected["failures"][0]["failure_stage"] == "schema_validation"
-        method.side_effect = None
-        method.return_value.text = '{"items": []}'
-        incomplete = analyze(store, MatchingConfig(retries=0), live=True, client_factory=factory)
-        assert incomplete["failures"][0]["reason"] == "missing_requirement_id"
-        assert store.db.execute("SELECT count(*) FROM ai_assessments").fetchone()[0] == 0
-
-
-def test_rate_limit_stops_batch(monkeypatch, tmp_path):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    with Store(":memory:") as store:
-        store.upsert(_job("one"))
-        store.upsert(_job("two"))
-        process_jobs(store)
-        _approve(store, tmp_path)
-        factory = MagicMock()
-        factory.return_value.__enter__.return_value.models.generate_content.side_effect = (
-            errors.APIError(429, {"error": {"message": "sensitive"}})
-        )
-        out = analyze(
-            store,
-            MatchingConfig(max_requests_per_run=5, retries=0),
-            live=True,
-            client_factory=factory,
-        )
-        assert out["requests"] == 1
-        assert len(out["failures"]) == 1
-        assert store.db.execute("SELECT count(*) FROM ai_assessments").fetchone()[0] == 0
-
-
-def test_later_api_failure_preserves_earlier_assessment(monkeypatch, tmp_path):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    with Store(":memory:") as store:
-        store.upsert(_job("one"))
-        store.upsert(_job("two"))
-        process_jobs(store)
-        _approve(store, tmp_path)
-        good = _referenced_response()
-        factory = MagicMock()
-        calls = 0
-
-        def respond(**kwargs):
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                return good(**kwargs)
-            raise errors.APIError(503, {"error": {"message": "sensitive"}})
-
-        factory.return_value.__enter__.return_value.models.generate_content.side_effect = respond
-        out = analyze(
-            store,
-            MatchingConfig(max_requests_per_run=2, retries=0),
-            live=True,
-            client_factory=factory,
-        )
-        assert out["saved"] == 1 and len(out["failures"]) == 1
-        assert store.db.execute("SELECT count(*) FROM ai_assessments").fetchone()[0] == 1
-
-
-def test_continued_experience_keeps_one_approved_duration(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
+def test_continued_experience_keeps_one_approved_duration():
     profile = CandidateProfile(
         experience=[
             ProfileEntry(
@@ -443,18 +178,20 @@ def test_continued_experience_keeps_one_approved_duration(monkeypatch):
                 "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
                 ("2026-10-27", 1, profile_hash(profile), profile_json(profile)),
             )
-        factory = MagicMock()
-        method = factory.return_value.__enter__.return_value.models.generate_content
-        method.side_effect = _referenced_response()
-        out = analyze(store, MatchingConfig(retries=0), live=True, limit=1, client_factory=factory)
-        assert out["saved"] == 1
-        request = method.call_args.kwargs
-        sent = json.loads(request["contents"])
-        assert list(sent) == ["requirements"]
-        assert "profile_evidence" not in sent
-        assert "Python performs those decisions locally" in request["config"].system_instruction
-        assert store.db.execute("SELECT score FROM ai_assessments").fetchone()[0] == 100
-        saved = json.loads(store.db.execute("SELECT result FROM ai_assessments").fetchone()[0])
+        saved = assess(
+            store,
+            MatchingConfig(),
+            lambda inventory: [
+                {
+                    "requirement_id": x.id,
+                    "parts": [{"kind": "req"}, {"kind": "exp"}, {"kind": "duty"}]
+                    if "Required Python" in x.text
+                    else [{"kind": "nonreq"}],
+                }
+                for x in inventory
+            ],
+        )["result"]
+        assert saved["score"] == 100
         assert saved["breakdown"]["experience"] == {
             "status": "scored",
             "matched": 1,
@@ -467,8 +204,7 @@ def test_continued_experience_keeps_one_approved_duration(monkeypatch):
         }
 
 
-def test_job_only_pipeline_catalog_and_cache(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
+def test_job_only_pipeline_uses_the_skill_catalog_and_changes_no_job_data():
     profile = CandidateProfile(
         experience=[ProfileEntry(text="Built Python APIs professionally", dates=["2025"])],
         projects=[ProfileEntry(text="Created Rails APIs in a project", dates=["2024"])],
@@ -501,39 +237,29 @@ def test_job_only_pipeline_catalog_and_cache(monkeypatch):
             for name in tables
         }
 
-        def response(**kwargs):
-            sent = json.loads(kwargs["contents"])
-            assert list(sent) == ["requirements"]
-            assignments = []
-            for item in sent["requirements"]:
-                text = item["text"]
-                if "Required Python" in text:
-                    parts = [{"kind": "req"}]
-                elif "Preferred Rails" in text:
-                    parts = [{"kind": "pref"}]
-                elif "2+ years" in text:
-                    parts = [{"kind": "exp"}]
-                elif "Build Python" in text:
-                    parts = [{"kind": "duty"}]
-                else:
-                    parts = [{"kind": "nonreq"}]
-                assignments.append({"requirement_id": item["id"], "parts": parts})
-            return MagicMock(text=json.dumps({"items": assignments}), usage_metadata=None)
+        kinds = {
+            "Required Python": "req",
+            "Preferred Rails": "pref",
+            "2+ years": "exp",
+            "Build Python": "duty",
+        }
 
-        factory = MagicMock()
-        method = factory.return_value.__enter__.return_value.models.generate_content
-        method.side_effect = response
-        config = MatchingConfig(max_requests_per_run=1, retries=0)
-        out = analyze(store, config, live=True, job_id=1, client_factory=factory)
-        assert out["saved"] == 1 and out["requests"] == 1
+        def label(inventory):
+            return [
+                {
+                    "requirement_id": x.id,
+                    "parts": [
+                        {"kind": next((k for t, k in kinds.items() if t in x.text), "nonreq")}
+                    ],
+                }
+                for x in inventory
+            ]
+
+        saved = assess(store, MatchingConfig(), label, job_id=1)["result"]
         assert all(
             store.db.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() == rows
             for name, rows in before.items()
         )
-        cached = analyze(store, config, live=True, job_id=1, client_factory=factory)
-        assert cached["cached"] == 1 and cached["requests"] == 0
-        assert method.call_count == 1
-        saved = json.loads(store.db.execute("SELECT result FROM ai_assessments").fetchone()[0])
         assert saved["score"] == 55
         assert [x["match_state"] for x in saved["referenced_findings"]] == [
             "MATCHED",
@@ -546,53 +272,27 @@ def test_job_only_pipeline_catalog_and_cache(monkeypatch):
         assert saved["signals"]["experience_requirements"][0]["matched"] is False
 
 
-def test_job_only_schema_rejects_candidate_claims(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    with Store(":memory:") as store:
-        store.upsert(_job())
-        process_jobs(store)
-        ensure_schema(store)
-        profile = _profile()
-        with store.db:
-            store.db.execute(
-                "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) "
-                "VALUES (?,?,?,?)",
-                ("2026-10-27", 1, profile_hash(profile), profile_json(profile)),
-            )
-
-        def response(**kwargs):
-            item = json.loads(kwargs["contents"])["requirements"][0]
-            return MagicMock(
-                text=json.dumps(
-                    {
-                        "items": [
-                            {
-                                "requirement_id": item["id"],
-                                "parts": [{"kind": "req"}],
-                                "candidate_skill_id": "S-invented",
-                            }
-                        ]
-                    }
-                ),
-                usage_metadata=None,
-            )
-
-        factory = MagicMock()
-        factory.return_value.__enter__.return_value.models.generate_content.side_effect = response
-        out = analyze(store, MatchingConfig(retries=0), live=True, client_factory=factory)
-        assert out["saved"] == 0
-        assert out["failures"][0]["failure_stage"] == "schema_validation"
-        assert store.db.execute("SELECT count(*) FROM ai_assessments").fetchone()[0] == 0
+def test_classifications_reject_candidate_claims():
+    item = {"requirement_id": "R001", "parts": [{"kind": "req"}], "candidate_skill_id": "S-x"}
+    with pytest.raises(ValueError, match="candidate_skill_id"):
+        ClassifiedRequirements.model_validate({"items": [item]})
 
 
-def test_long_description_is_not_silently_truncated_for_live_extraction(monkeypatch, tmp_path):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
+def test_a_long_description_keeps_its_fingerprint_basis_and_is_read_whole():
     with Store(":memory:") as store:
         store.upsert(_job(description="Required Python. Build Python APIs. " * 400))
         process_jobs(store)
-        _approve(store, tmp_path)
-        factory = MagicMock()
-        out = analyze(store, MatchingConfig(retries=0), live=True, client_factory=factory)
-        assert out["requests"] == 0 and out["saved"] == 0
-        assert out["failures"][0]["reason"] == "description_exceeds_limit"
-        factory.assert_not_called()
+        queued = candidates(store)[0]
+        payload = json.loads(store.db.execute("SELECT payload FROM jobs").fetchone()[0])
+        fingerprint, _, content = _job_input(store, queued)
+        assert content["description"] == payload["description"]
+        assert len(content["description"]) > 12000
+        # The formula saved verdicts were made with: shortened content plus the full text.
+        basis = {
+            "content": {**content, "description": payload["description"][:12000]},
+            "full_description": payload["description"],
+            "eligibility": queued["eligibility_status"],
+            "lifecycle": queued["lifecycle"],
+        }
+        expected = hashlib.sha256(json.dumps(basis, sort_keys=True, default=str).encode())
+        assert fingerprint == expected.hexdigest()

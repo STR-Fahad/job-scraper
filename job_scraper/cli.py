@@ -19,7 +19,6 @@ from .discovery import discover
 from .duplicates import examples as duplicate_examples
 from .duplicates import find_links as find_duplicate_links
 from .duplicates import link_duplicates
-from .gemini import check_connection
 from .http import CollectionError, HttpClient
 from .judge import JudgmentError, export_packet, import_judgment
 from .judgecloud import export_batch, import_verdicts
@@ -28,16 +27,11 @@ from .judgeplan import write_plan
 from .linkcheck import bundle_tool, check_links, export_links, import_results, render_import
 from .linkcheck import render as render_link_check
 from .matching import (
-    analyze,
     approve_profile,
     candidates,
     export_profile,
     import_profile,
     latest_profile,
-    rescore,
-)
-from .matching import (
-    results as match_results,
 )
 from .processing import CATEGORIES, inspect_results, process_jobs
 from .ranking import explain, render_explain, render_queue, render_rank, render_reviews
@@ -108,16 +102,14 @@ def main(argv=None):
     results.add_argument("--category", choices=list(CATEGORIES))
     results.add_argument("--job-id", type=int)
     results.add_argument("--include-history", action="store_true")
-    gemini_check = sub.add_parser("gemini-check", help="Test Gemini using synthetic data only")
-    gemini_check.add_argument("--model", help="Override GEMINI_MODEL for this check")
     profile = sub.add_parser("profile", help="Import and review a local PDF CV")
     profile.add_argument("action", choices=["import", "preview", "export", "approve"])
     profile.add_argument("--file", type=Path, help="PDF for import; reviewed JSON for approve")
     profile.add_argument("--output", type=Path, default=Path("data/candidate-profile-review.json"))
-    matching = sub.add_parser("match", help="Preview or analyze technical matches")
+    matching = sub.add_parser("match", help="Candidate jobs and session judgments")
     matching.add_argument(
         "action",
-        choices=["candidates", "analyze", "rescore", "results", "judge-export", "judge-import"],
+        choices=["candidates", "judge-export", "judge-import"],
     )
     matching.add_argument("--file", type=Path, help="judge-import: the verdict JSON to validate")
     matching.add_argument("--output", type=Path, help="judge-export: packet path")
@@ -131,12 +123,10 @@ def main(argv=None):
         action="store_true",
         help="judge-import: accept a verdict made under an earlier approved profile and label it",
     )
-    matching.add_argument("--live", action="store_true", help="Authorize billable Gemini requests")
     matching.add_argument("--limit", type=positive_int)
     matching.add_argument("--job-id", type=int)
     matching.add_argument("--include-history", action="store_true")
-    matching.add_argument("--model", help="Override GEMINI_MODEL")
-    ranking = sub.add_parser("rank", help="Rank current AI assessments locally; no API requests")
+    ranking = sub.add_parser("rank", help="Rank current assessments locally; no API requests")
     ranking.add_argument("action", choices=["list", "explain", "queue"])
     ranking.add_argument("--job-id", type=int)
     ranking.add_argument("--eligibility", choices=["ELIGIBLE", "UNVERIFIED"])
@@ -184,7 +174,7 @@ def main(argv=None):
     feedback_cmd.add_argument("--json", action="store_true", help="Print machine-readable output")
     dash = sub.add_parser(
         "dashboard",
-        help="Run the local dashboard (127.0.0.1 only; no Gemini calls). On start it syncs "
+        help="Run the local dashboard (127.0.0.1 only). On start it syncs "
         "dead-link checks in the background unless --no-sync",
     )
     dash.add_argument("--host", default="127.0.0.1", help="loopback address only")
@@ -304,10 +294,6 @@ def main(argv=None):
     ):
         item.add_argument("--config", type=Path, default=Path("config.toml"))
     args = parser.parse_args(argv)
-    if args.command == "gemini-check":
-        output = check_connection(args.model)
-        print(json.dumps(output, indent=2))
-        return 0 if output["status"] == "connected" else 1
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
@@ -469,16 +455,6 @@ def main(argv=None):
                             "candidates": queue[: args.limit or 20],
                             "live_requests": 0,
                         }
-                    elif args.action == "analyze":
-                        output = analyze(
-                            store,
-                            settings.matching,
-                            live=args.live,
-                            limit=args.limit,
-                            model=args.model,
-                            include_history=args.include_history,
-                            job_id=args.job_id,
-                        )
                     elif args.action == "judge-export":
                         if args.job_id is None:
                             raise ValueError("match judge-export requires --job-id")
@@ -502,22 +478,6 @@ def main(argv=None):
                                 file=sys.stderr,
                             )
                             return 1
-                    elif args.action == "rescore":
-                        output = rescore(
-                            store,
-                            settings.matching,
-                            model=args.model,
-                            include_history=args.include_history,
-                            job_id=args.job_id,
-                        )
-                    else:
-                        output = match_results(
-                            store,
-                            settings.matching,
-                            include_history=args.include_history,
-                            job_id=args.job_id,
-                            model=args.model,
-                        )
                 elif args.command == "rank":
                     if args.action == "explain":
                         if args.job_id is None:

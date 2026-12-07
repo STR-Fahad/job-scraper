@@ -1,30 +1,5 @@
 # Personal Job Collection Module
 
-## Gemini API connection
-
-The optional `gemini-check` command uses the official `google-genai` SDK and sends
-one synthetic prompt. It does not read stored jobs, run matching, or alter the
-collection and eligibility modules. The default model is `gemini-3.5-flash-lite`;
-set `GEMINI_MODEL` or pass `--model` to change it.
-
-Create a key at [Google AI Studio](https://aistudio.google.com/app/apikey). In a
-local PowerShell terminal, run `./scripts/setup_gemini_key.ps1` and paste the key
-at its hidden prompt. Do not put the key in chat, source files, or a Git commit.
-The script stores it in your Windows user environment; new terminals inherit it.
-Then test with:
-
-```powershell
-Set-Location 'C:\job scraper'
-.\.venv\Scripts\python.exe -m job_scraper gemini-check
-.\.venv\Scripts\python.exe -m job_scraper gemini-check --model gemini-3.8-flash
-```
-
-The command prints only a status and model name. API failures also report the HTTP
-status and a safe category. It never prints API error messages, headers, or bodies.
-The probe uses the SDK's `v1beta` Gemini Developer API endpoint and allows up to
-120 seconds per request. A `temporary_server` result (HTTP 5xx) can be retried
-later; the SDK handles transient retries automatically.
-
 ## Module 3B.1: local CV profile and explainable matching
 
 Import a text-based PDF CV only by an explicit path. The original PDF stays local;
@@ -42,34 +17,23 @@ Set-Location 'C:\job scraper'
 # Edit data/candidate-profile-review.json locally; remove or correct anything inaccurate.
 .\.venv\Scripts\python.exe -m job_scraper profile approve --file data/candidate-profile-review.json
 .\.venv\Scripts\python.exe -m job_scraper match candidates --limit 20
-.\.venv\Scripts\python.exe -m job_scraper match analyze      # Offline preview: no API request
-.\.venv\Scripts\python.exe -m job_scraper match analyze --live --limit 3
-.\.venv\Scripts\python.exe -m job_scraper match rescore      # Offline: no API request
-.\.venv\Scripts\python.exe -m job_scraper match results
+.\.venv\Scripts\python.exe -m job_scraper match judge-export --job-id 22
+.\.venv\Scripts\python.exe -m job_scraper match judge-import --file work/judgments/job-22.json
 ```
 
-`--live` is required for billable Gemini calls. The default maximum is three
-requests per run and the hard maximum is five. Set `[matching]` in `config.toml`
-for `max_requests_per_run` (1–5), `retries` (0–3), and `timeout_seconds` (10–300).
-`GEMINI_MODEL` or `match analyze --model` selects the model; the default is
-`gemini-3.5-flash-lite`. A successful assessment is cached by job content,
-approved profile hash, model, screening version, prompt/schema version, and
-scoring weights. Failed calls are not cached. API rate limits stop the batch.
+Matching calls no external API. Jobs are judged in Claude sessions (see the judging commands);
+the Gemini integration was removed on 2026-12-07 and its saved assessments are kept as history.
 
 The default queue includes only active, listed, relevant jobs that Module 2 marks
 ELIGIBLE or UNVERIFIED. It also checks engineering titles and descriptions when
 Module 2 could not establish a category. Use `--include-history` for explicitly
 labeled closed, expired, or unknown-lifecycle analysis; those jobs are not treated
-as active. An AI match never changes Module 2 eligibility.
+as active. A judgment never changes Module 2 eligibility.
 
-Gemini receives job-side evidence from at most 12,000 characters of each selected
-job description; longer descriptions are rejected before an API request so no
-requirements are silently truncated. It does not receive the PDF, approved profile, contact data,
-candidate skill catalog, raw provider payloads, or all jobs automatically. Python
-first preserves each logical source line or bullet with a stable R-number, section,
-source offset, and explicit technology inventory. Gemini classifies every supplied ID
-without generating skill names. Python rejects missing, invented, duplicate, and inconsistent IDs,
-then retrieves source text locally and selects CV support from the approved skill catalog,
+A judge reads the whole job description and the approved profile. Python preserves each
+logical source line or bullet with a stable R-number, section, source offset and explicit
+technology inventory, rejects missing, invented, duplicate and inconsistent IDs, selects CV
+support from the approved skill catalog,
 derives MATCHED, PARTIAL, UNMATCHED or UNVERIFIED, and compares numeric experience
 minimums with the approved total. Professional evidence can establish a direct
 match. Hands-on project evidence matches a skill the posting simply names; when
@@ -134,23 +98,13 @@ qualifications.
 The requirement, response, prompt, evidence and scoring versions are included in the cache
 key, so earlier assessments become stale when these rules change.
 
-`match rescore` re-applies the current evidence and scoring rules to Gemini
-classifications already saved in an assessment, without any API request. It runs only
-when that saved row has the same job content, approved profile and model, and its rule
-hash proves the same prompt, response schema, requirement extractor, screening version
-and weights; only the scoring and evidence versions may differ. It adds a new row with
-`assessment_mode: offline_rescore`, a `provenance` block naming the source row and zero
-token usage. The source row is never changed. `match results` shows each row's mode;
-older rows without a mode were live calls. Back up `data/jobs.sqlite3` before running it.
-
 Python 3.13, HTTPX, BeautifulSoup, Pydantic and SQLite. Six public-API collectors
 share an interface, validated records, host pacing, transactional persistence and
-lifecycle tracking. The matching module is offline by default; there is no
-dashboard or automatic application submission.
+lifecycle tracking. There is no automatic application submission.
 
 ## Module 3B.2: local rankings and manual eligibility review
 
-Rankings read stored data only. They make no Gemini request, run no collector and never
+Rankings read stored data only. They make no API request, run no collector and never
 recompute a score. A rank is **technical evidence fit with your approved profile**; it is
 not a hiring probability and not employment eligibility. Module 2 status and manual
 reviews are always shown beside the score, never merged into it.

@@ -1,6 +1,6 @@
 """Judging in the cloud: export jobs to a private repo, check verdicts offline, import them here.
 
-Flow (nothing here calls Gemini or any paid API):
+Flow (nothing here calls a paid API):
   1. `judging-export` writes, for the next unjudged jobs, a job file (posting text, public), a lean
      judge packet and the approved CV profile into a private repo folder, split into chunks, and
      bundles this code (`tool/`) so a cloud judge can run `python -m job_scraper.judgecheck`.
@@ -62,6 +62,12 @@ You have no database and no other tools than the shell and the files in this rep
   region (for example "hybrid in Berlin", "must be based in the UK", "right to work in the EU/UK"), record that line
   as an `eligibility` item, verdict not_met, quoted; decision INELIGIBLE with that requirement id in
   `blocking_requirement_ids` (reason code onsite_office_attendance or location_residency_condition).
+- Visa sponsorship or relocation: the candidate will relocate when an employer sponsors the visa or helps
+  with the move. If the posting itself offers that ("visa sponsorship available", "relocation package"),
+  a condition to be based in or attend an office in a named place is NOT a blocker: record it as an
+  `eligibility` item with verdict `partial`, quoting the offer, and use reason code `relocation_offered`
+  (UNVERIFIED unless everything else is clearly met). A posting that says it does not sponsor, or that
+  requires existing citizenship, a security clearance or current work authorization, stays INELIGIBLE.
 - Language: a mandatory (not "a plus") German, Dutch, French or other non-English language requirement is an
   `eligibility` item, not_met, quoted; INELIGIBLE the same way (mandatory_language_requirement). A posting
   written entirely in another language: skip it.
@@ -149,7 +155,7 @@ def bundle_code(destination: Path) -> int:
     requirements = Path(destination) / "tool" / "requirements.txt"
     requirements.write_text(
         "pydantic>=2.10,<3\nhttpx>=0.28,<0.29\nbeautifulsoup4>=4.13,<5\n"
-        "pycountry>=24.6,<27\ngoogle-genai>=1.0,<2\npypdf>=5,<7\ncffi\n",
+        "pycountry>=24.6,<27\npypdf>=5,<7\ncffi\n",
         encoding="utf-8",
     )
     return sum(1 for _ in target.rglob("*.py"))

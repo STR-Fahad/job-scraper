@@ -10,9 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
-from test_offline_rescore import CONFIG as RESCORE_CONFIG
-from test_offline_rescore import _factory, _historic, _setup
-from test_offline_rescore import _job as _job22
+from assessing import assess, job22
 from test_ranking import M, U, _assess, _items, _job, _seed
 from test_requirement_inventory import JOB22, _classifications
 
@@ -40,13 +38,10 @@ from job_scraper.experience import (
     parse_requirement,
 )
 from job_scraper.matching import (
-    analyze,
     approve_profile,
     ensure_schema,
     export_profile,
     latest_profile,
-    rescore,
-    results,
 )
 from job_scraper.processing import VERSION, classify
 from job_scraper.requirements import (
@@ -409,19 +404,16 @@ def _legacy_profile_row(store):
     return text
 
 
-def test_reapproving_the_unchanged_profile_in_months_keeps_assessments_current(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
+def test_reapproving_the_unchanged_profile_in_months_keeps_assessments_current(tmp_path):
     with Store(":memory:") as store:
-        store.upsert(_job22())
+        store.upsert(job22())
         from job_scraper.processing import process_jobs
 
         process_jobs(store)
         original = _legacy_profile_row(store)
-        assert analyze(store, RESCORE_CONFIG, live=True, client_factory=_factory())["saved"] == 1
+        assess(store, CONFIG, _classifications)
         before = store.db.execute("SELECT * FROM ai_assessments").fetchall()
-        assert results(store, RESCORE_CONFIG)[0]["stale"] is False
+        assert ranking.build(store, CONFIG)[0]["assessment_status"] == "current"
         # Preview and export show months; the stored row is not rewritten.
         approved = latest_profile(store, approved_only=True)
         assert approved["experience"]["display"] == "1 year, 3 months"
@@ -448,59 +440,27 @@ def test_reapproving_the_unchanged_profile_in_months_keeps_assessments_current(
                 "SELECT profile FROM candidate_profiles WHERE version=2"
             ).fetchone()[0]
         )
-        # Same hash, so nothing is stale; the cache hits; offline rescoring has nothing to do.
-        assert results(store, RESCORE_CONFIG)[0]["stale"] is False
-        factory = _factory()
-        again = analyze(store, RESCORE_CONFIG, live=True, client_factory=factory)
-        assert (again["cached"], again["requests"]) == (1, 0)
-        factory.assert_not_called()
-        assert rescore(store, RESCORE_CONFIG)["cached"] == 1
+        # Same hash, so nothing is stale and nothing was rewritten.
+        assert ranking.build(store, CONFIG)[0]["assessment_status"] == "current"
         assert store.db.execute("SELECT * FROM ai_assessments").fetchall() == before
 
 
-def test_a_changed_amount_of_experience_is_a_new_profile_and_makes_assessments_stale(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
+def test_a_changed_amount_of_experience_is_a_new_profile_and_makes_assessments_stale(tmp_path):
     with Store(":memory:") as store:
-        store.upsert(_job22())
+        store.upsert(job22())
         from job_scraper.processing import process_jobs
 
         process_jobs(store)
         _legacy_profile_row(store)
-        analyze(store, RESCORE_CONFIG, live=True, client_factory=_factory())
+        assess(store, CONFIG, _classifications)
         review = tmp_path / "review.json"
         export_profile(store, review)
         data = json.loads(review.read_text(encoding="utf-8"))
         data["experience_months"] = 16
         review.write_text(json.dumps(data), encoding="utf-8")
         approve_profile(store, review)
-        assert results(store, RESCORE_CONFIG)[0]["stale"] is True
+        assert ranking.build(store, CONFIG)[0]["assessment_status"] == "stale"
         assert store.db.execute("SELECT count(*) FROM ai_assessments").fetchone()[0] == 1
-
-
-def test_months_profile_scores_and_rescores_exactly_like_the_years_profile(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    outcomes = []
-    for profile in (
-        matching_profile(experience_years=1.25),
-        matching_profile(experience_months=15),
-    ):
-        with Store(":memory:") as store:
-            _setup(store, profile)
-            _historic(store, monkeypatch)
-            assert rescore(store, RESCORE_CONFIG)["saved"] == 1
-            rows = store.db.execute("SELECT * FROM ai_assessments ORDER BY id").fetchall()
-            new = json.loads(rows[1]["result"])
-            outcomes.append(
-                (
-                    rows[0]["profile_hash"],
-                    new["score"],
-                    new["breakdown"],
-                    [(f["kind"], f["match_state"]) for f in new["referenced_findings"]],
-                )
-            )
-    assert outcomes[0] == outcomes[1]
 
 
 def matching_profile(**experience):
@@ -590,7 +550,7 @@ def test_module2_screening_does_not_depend_on_the_experience_representation():
 
     import job_scraper.screening as screening
 
-    assert VERSION == "pakistan-0-3-v3.11"
+    assert VERSION == "pakistan-0-3-v3.12"
     assert "experience_months" not in Path(screening.__file__).read_text(encoding="utf-8")
     result = classify(_job("x", description=ELIGIBLE_TEXT))
     assert result.status == "ELIGIBLE"
@@ -621,42 +581,6 @@ def test_different_approved_experience_always_hashes_differently():
     assert hashes[15] != profile_hash(CandidateProfile(**base))  # unknown is not 15
 
 
-@pytest.mark.parametrize("new_months", [18, 24])
-def test_a_real_change_of_approved_experience_invalidates_the_cached_assessment(
-    new_months, tmp_path, monkeypatch
-):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    with Store(":memory:") as store:
-        store.upsert(_job22())
-        from job_scraper.processing import process_jobs
-
-        process_jobs(store)
-        _legacy_profile_row(store)
-        assert analyze(store, RESCORE_CONFIG, live=True, client_factory=_factory())["saved"] == 1
-        original = store.db.execute("SELECT * FROM ai_assessments").fetchone()
-        review = tmp_path / "review.json"
-        export_profile(store, review)
-        data = json.loads(review.read_text(encoding="utf-8"))
-        data["experience_months"] = new_months
-        review.write_text(json.dumps(data), encoding="utf-8")
-        approve_profile(store, review)
-        assert results(store, RESCORE_CONFIG)[0]["stale"] is True
-        factory = _factory()
-        out = analyze(store, RESCORE_CONFIG, live=True, client_factory=factory)
-        assert (out["cached"], out["requests"], out["saved"]) == (0, 1, 1)
-        rows = store.db.execute("SELECT * FROM ai_assessments ORDER BY id").fetchall()
-        assert tuple(rows[0]) == tuple(original)  # the earlier assessment is untouched
-        assert rows[1]["profile_hash"] != original["profile_hash"]
-        comparison = [
-            f["experience_comparison"]
-            for f in json.loads(rows[1]["result"])["referenced_findings"]
-            if "experience_comparison" in f
-        ][0]
-        assert comparison["approved_months"] == new_months
-        # The new profile has a current assessment, so offline rescoring has nothing to do.
-        assert rescore(store, RESCORE_CONFIG)["cached"] == 1
-
-
 def test_the_rule_hash_separates_the_old_and_new_experience_rules():
     current = matching._rule_hash(CONFIG)
     previous = matching._rule_hash(CONFIG, scoring="score-v5", evidence="evidence-v8")
@@ -664,31 +588,8 @@ def test_the_rule_hash_separates_the_old_and_new_experience_rules():
     assert (matching.SCORING_VERSION, matching.EVIDENCE_VERSION) == ("score-v6", "evidence-v12")
 
 
-def test_an_assessment_saved_under_the_earlier_experience_rules_is_stale_and_rescorable_offline(
-    monkeypatch,
-):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
-    with Store(":memory:") as store:
-        _setup(store, matching_profile(experience_months=15))
-        old = _historic(
-            store, monkeypatch, SCORING_VERSION="score-v5", EVIDENCE_VERSION="evidence-v8"
-        )
-        assert json.loads(old["result"])["evidence_version"] == "evidence-v8"
-        assert results(store, RESCORE_CONFIG)[0]["stale"] is True
-        frozen = tuple(old)
-        monkeypatch.setattr(matching.genai, "Client", lambda *a, **k: 1 / 0)
-        outcome = rescore(store, RESCORE_CONFIG)
-        assert (outcome["saved"], outcome["requests"], outcome["skipped"]) == (1, 0, [])
-        rows = store.db.execute("SELECT * FROM ai_assessments ORDER BY id").fetchall()
-        assert tuple(rows[0]) == frozen
-        new = json.loads(rows[1]["result"])
-        assert (new["scoring_version"], new["evidence_version"]) == ("score-v6", "evidence-v12")
-        assert new["provenance"]["source_evidence_version"] == "evidence-v8"
-        assert [x["stale"] for x in results(store, RESCORE_CONFIG)] == [False, True]
-
-
 def _pipeline(line, section="Requirements", approved_months=15):
-    """Gemini labels `line` as an experience item; the production path scores it."""
+    """A labeler marks `line` as an experience item; the production path scores it."""
     if section == "Requirements":
         text = f"Requirements\n{line}\nPython\nResponsibilities\nBuild Python APIs"
     elif section == "Nice to have":

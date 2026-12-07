@@ -1,4 +1,4 @@
-"""Build the list of jobs worth judging after a collection (no network, no Gemini).
+"""Build the list of jobs worth judging after a collection (no network).
 
 The judge reads the full posting, which is slow, so the cheap filters run first. A job is left out
 of the plan when it:
@@ -8,7 +8,6 @@ of the plan when it:
     job it copies, which is judged instead),
   * has a senior-type title (staff, lead, manager, architect, ...), see `decision.SENIOR_TITLE`,
   * is clearly not written in English (`language.foreign_language`),
-  * has a description over `MAX_DESCRIPTION` characters (too long for one judging packet),
   * is not active and listed, or is not in the matching population (Module 2 Ineligible, not
     engineering-relevant, no description).
 The rest are ordered in three tiers: titles matching the profile, other titles, then profile-gap
@@ -28,7 +27,6 @@ from .judge import MODEL_PREFIX
 from .language import foreign_language
 from .storage import Store
 
-MAX_DESCRIPTION = 12000
 CHUNK = 10
 CHUNKS_PER_BATCH = 5
 FIRST_BATCH = 201
@@ -104,9 +102,7 @@ def build_plan(store, *, skipped=frozenset(), elsewhere=frozenset()) -> dict:
                 store.db.execute("SELECT payload FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
             )
             description = payload.get("description") or ""
-            if len(description) > MAX_DESCRIPTION:
-                left_out["description too long"] += 1
-            elif foreign_language(f"{job['title']} {description}"):
+            if foreign_language(f"{job['title']} {description}"):
                 left_out["not English"] += 1
             else:
                 rows.append(
@@ -131,7 +127,7 @@ def render_plan(plan, today) -> str:
         "",
         "Made by `judging-plan` after a collection. Jobs that passed the cheap filters (see",
         "`job_scraper/judgeplan.py`): engineering-relevant, Module 2 not Ineligible, active, English,",
-        f"description of {MAX_DESCRIPTION:,} characters or fewer, no senior-type title. Tier 1 first",
+        "no senior-type title. Tier 1 first",
         "(titles that match the profile), then tier 2, then tier 3 (profile-gap titles).",
         "`next_jobs.py` reads this file after NEW_POOL_PLAN.md.",
     ]

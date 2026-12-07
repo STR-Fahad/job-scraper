@@ -1,14 +1,13 @@
-import json
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
+from assessing import assess
 from pydantic import ValidationError
 
 from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
 from job_scraper.config import MatchingConfig
 from job_scraper.evidence import EvidenceError, build_segments
-from job_scraper.matching import analyze, ensure_schema, results
+from job_scraper.matching import ensure_schema
 from job_scraper.models import Job
 from job_scraper.processing import process_jobs
 from job_scraper.requirements import (
@@ -192,8 +191,7 @@ def test_missing_invented_duplicate_and_misleading_ids_rejected():
         )
 
 
-def test_job22_mocked_complete_assessment_saves_and_hits_cache(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-only")
+def test_job22_complete_assessment_saves():
     description = JOB22.read_text(encoding="utf-8")
     profile = CandidateProfile(
         experience=[ProfileEntry(text="Built Python model training pipeline in a project")],
@@ -221,22 +219,8 @@ def test_job22_mocked_complete_assessment_saves_and_hits_cache(monkeypatch):
                 ("2026-10-29", 1, profile_hash(profile), profile_json(profile)),
             )
 
-        def respond(**kwargs):
-            request = json.loads(kwargs["contents"])
-            assert list(request) == ["requirements"]
-            assert len(request["requirements"]) == 30
-            return MagicMock(
-                text=json.dumps({"items": _classifications(extract_requirements(description))}),
-                usage_metadata=None,
-            )
-
-        factory = MagicMock()
-        method = factory.return_value.__enter__.return_value.models.generate_content
-        method.side_effect = respond
-        config = MatchingConfig(retries=0, max_requests_per_run=1)
-        first = analyze(store, config, live=True, job_id=1, client_factory=factory)
-        assert first["requests"] == 1 and first["saved"] == 1
-        record = results(store, config, job_id=1)[0]
+        assert len(extract_requirements(description)) == 30
+        record = assess(store, MatchingConfig(), _classifications, job_id=1)
         # The OR list in R015 is one requirement; this synthetic profile's Python
         # entry is an experience line, so one option is professionally supported.
         alternative = [
@@ -248,9 +232,6 @@ def test_job22_mocked_complete_assessment_saves_and_hits_cache(monkeypatch):
         assert record["result"]["breakdown"]["experience"]["unmatched"] == 1
         assert record["result"]["confidence"]["level"] == "low"
         assert len(record["result"]["requirement_classifications"]) == 30
-        again = analyze(store, config, live=True, job_id=1, client_factory=factory)
-        assert again["cached"] == 1 and again["requests"] == 0
-        assert method.call_count == 1
 
 
 def test_a_new_block_heading_ends_a_nice_to_have_section():

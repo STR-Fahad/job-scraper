@@ -1,6 +1,6 @@
 """Start-up link sync: import the cloud checker's results and re-check what it could not judge.
 
-Runs in the background when the dashboard starts. Nothing here calls Gemini or any paid API.
+Runs in the background when the dashboard starts. Nothing here calls a paid API.
 The cloud results come from the private links repo (`work/links-repo`); the laptop fills in the
 sources the cloud could not reach (the "unknown" ones) and publishes a fresh export.
 

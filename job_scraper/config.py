@@ -73,9 +73,6 @@ class MatchingWeights(BaseModel):
 
 class MatchingConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    max_requests_per_run: int = Field(default=3, ge=1, le=5)
-    retries: int = Field(default=1, ge=0, le=3)
-    timeout_seconds: int = Field(default=120, ge=10, le=300)
     weights: MatchingWeights = Field(default_factory=MatchingWeights)
 
 

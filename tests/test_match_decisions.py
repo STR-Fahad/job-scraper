@@ -5,7 +5,7 @@ import hashlib
 import pytest
 
 from job_scraper.config import MatchingConfig
-from job_scraper.evidence import SCHEMA, EvidenceError, ReferencedResponse, build_segments, resolve
+from job_scraper.evidence import EvidenceError, ReferencedResponse, build_segments, resolve
 from job_scraper.matching import score_resolved
 
 
@@ -52,11 +52,7 @@ def _resolve(jobs, people, findings):
     return resolve(ReferencedResponse(findings=findings), jobs, people, 1.25)
 
 
-def test_gemini_schema_omits_match_flag_and_python_derives_all_states():
-    fields = SCHEMA["properties"]["findings"]["items"]["properties"]
-    assert "matched" not in fields
-    assert "candidate_skill_id" not in fields
-    assert "profile_evidence_id" not in fields
+def test_python_derives_all_match_states():
     jobs, people = _fixture()
     findings = [
         _finding(

@@ -147,32 +147,6 @@ def discardable_location_text(text: str) -> bool:
 
 
 AMBIGUOUS = re.compile(r"\b(?:at least one|either|ideally|such as|or equivalent)\b", re.I)
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "items": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "requirement_id": {"type": "string"},
-                    "parts": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "kind": {"type": "string"},
-                            },
-                            "required": ["kind"],
-                        },
-                    },
-                },
-                "required": ["requirement_id", "parts"],
-            },
-        }
-    },
-    "required": ["items"],
-}
 
 
 @dataclass(frozen=True)

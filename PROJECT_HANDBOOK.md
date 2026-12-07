@@ -36,7 +36,7 @@ This is a single-user Windows/Python application in `C:\job scraper`; Git remote
 |---|---|---|
 | Module 1: six public-API collectors, lifecycle, registry | Implemented; live feeds tested historically | `collectors/`, `runner.py`, `storage.py`, `migrations.py` |
 | Module 2: Pakistan/remote/experience screening | Implemented; rule-based, bounded English parsing | `screening.py`, `processing.py`, `countries.py` |
-| Module 3A: Gemini connectivity | Implemented; synthetic live probe used historically | `gemini.py` |
+| Module 3A: Gemini connectivity | Removed 2026-12-07 | none |
 | Module 3B.1: reviewed CV profile, evidence-based matching | Implemented; one real assessment saved; calibration unresolved | `candidate.py`, `requirements.py`, `evidence.py`, `matching.py` |
 | Module 3B.2: local rankings and manual eligibility review | Implemented (uncommitted until the user commits); read-only ranking plus an append-only review table | `ranking.py`, `reviews.py`, `cli.py` |
 | Module 4: dashboard/application tracking | Implemented; main page is the Focus view (commit `82dd6f8`, 2026-11-16) | `dashboard/`, `tracking.py` |
@@ -58,7 +58,7 @@ flowchart LR
   S --> Q[Active listed technical queue]
   CV[Local PDF CV] --> P[Sanitize, review, approve profile]
   Q --> R[Numbered source requirements]
-  R --> G[Gemini classifies item kinds only]
+  R --> G[Claude judge reads posting and profile]
   G --> V[Python validates IDs and meaning]
   P --> V
   V --> Score[Python 40/25/20/15 score]
@@ -103,23 +103,21 @@ Workplace is `remote`, `hybrid`, `onsite`, or `unknown`. Fully remote is the tar
 
 Experience parsing distinguishes mandatory minima/maxima, optional/bonus sections, alternatives and degree credits where recognized; do not sum optional qualifications into mandatory years. Engineering category requires work relevance, not incidental or negated skill mentions. The candidate target is 0–3 years, not a fabricated exact résumé duration. `processing.merge_variants` preserves per-source variants, conflict flags and historical snapshots. `inspect_results` treats stale classifications as UNVERIFIED. Module 3B.1's queue excludes definite INELIGIBLE and unlisted/historical jobs, includes potentially relevant ELIGIBLE/UNVERIFIED jobs, and uses a cheap title/description fallback when Module 2 category is uncertain.
 
-## Module 3A and 3B.1 — Gemini and CV Matching
+## Module 3A and 3B.1 — CV Matching
 
-Python 3.13 with official `google-genai` SDK. `gemini-check` sends a synthetic prompt only; `_safe_error` reports HTTP/category without response payloads. `GEMINI_API_KEY` is a Windows user environment variable; `GEMINI_MODEL` or `--model` overrides default `gemini-3.5-flash-lite`. `scripts/setup_gemini_key.ps1` prompts locally. Matching uses `MatchingConfig`: request cap 1–5 (default 3), retry count 0–3 (default 1), timeout 10–300 seconds (default 120); SDK attempts are retries + 1. API 401/403/404/429 stop the batch; failures never save assessments. `--live` is required to call Gemini; offline previews do not bill. Authorization for a particular live batch is a separate user decision.
+**Gemini was removed on 2026-12-07** at the user's request: `gemini.py`, `gemini-check`, `match analyze/rescore/results`, the `google-genai` dependency and the `[matching]` request settings are gone. Saved Gemini rows stay in `ai_assessments` as history. Session and cloud judging (below) is the only way to assess a job. The version constants in `matching.py` and `FINGERPRINT_CHARS` still feed the verdict identity, so do not change them casually.
 
 `profile import --file` accepts a local **text-based PDF**; scanned PDFs need local OCR first. `candidate.extract_pdf` creates a Pydantic `CandidateProfile` with experience entries/dates, skills, projects, education, certifications, technologies and optional approved `experience_years`. `sanitize_text` removes contact lines, email, phone, URL and recognizable addresses; it cannot guarantee removal of every PII form. `profile export` produces a local review JSON; the user corrects and `profile approve --file` creates a new approved version. No missing qualifications, work authorization or years are invented. The original PDF and review files remain Git-ignored. Only approved profile versions are used for live analysis; newer drafts block it.
 
 `evidence.build_segments`, `build_project_evidence`, `build_skill_catalog` assign stable P/S/G IDs to approved text, grouped project activity and skills. Support levels are **professional**, **project**, **listed-only**; a duty with independently supported shared technical terms may be **transferable**. A technology list is not proof of workplace proficiency, a project is not a second employment period, and approved `experience_years` is used instead of summing continued role sections. Explicit aliases such as Rails/Ruby on Rails normalize; unrelated technologies do not.
 
-`requirements.extract_requirements` preserves every nonempty logical source item with `R001` etc., exact text, section, offsets, lines and locally extracted technology mentions/negation. Descriptions over 12,000 characters fail before an API call instead of silently truncating. **Current request:** JSON `{"requirements": [RequirementItem.public(), ...]}`; each public item has `id`, `text`, `section`, `start`, `end`, `start_line`, `end_line`, `heading`, `technologies`. No CV, candidate skill IDs, profile evidence IDs, matched flags or score is sent. **Current response:** `{"items": [{"requirement_id": "R001", "parts": [{"kind": "nonreq"}]}]}` with one item per supplied ID. Allowed kinds: `req`, `pref`, `exp`, `duty`, `eligibility`, `nonreq`, `unresolved`. One source item may have multiple parts. `requirements.resolve_classifications` rejects missing/invented/duplicate IDs, contradictory parts, mandatory `nonreq`, preferred-as-required, omitted numeric experience, discarded restrictions and clearly false semantic labels. Unknown technologies stay broad/unverified; alternatives stay unresolved rather than being credited individually. Gemini classifies source roles; **Python** resolves source text, candidate support, match states and score. The job text is explicitly untrusted in the system prompt.
+`requirements.extract_requirements` preserves every nonempty logical source item with `R001` etc., exact text, section, offsets, lines and locally extracted technology mentions/negation.
 
 `evidence.resolve_job_requirements` (evidence-v9) derives `MATCHED` (professional skill, or hands-on project use of a skill the posting names without a professional/proficiency qualifier), `PARTIAL` (project evidence where the clause demands professional, production, strong, proficient, solid or expert ability; supported transferable or project duty), `UNMATCHED` (atomic skill absent from the approved catalog, or unmet numeric total-years minimum), `UNVERIFIED` (listed-only, ambiguous, unsupported, mixed AND/OR, or technology-specific years). An explicit OR list (`alternative_group`) is one requirement satisfied by its best supported option; options keep their own states in `alternative_options`. `experience_scope` separates total-experience years from years attached to a named technology.
 
 `matching.score_resolved` (score-v6) keeps each component as weight × average item value (MATCHED=1, PARTIAL=0.5, UNMATCHED=0, UNVERIFIED=0). The headline `score` = earned points ÷ applicable weight × 100, rounded half up; applicable components are `scored`, or `stated_not_extracted` (a Preferred section with no preference findings: weight kept, zero credit); `not_stated` components are excluded. `raw_score` retains the fixed-100 total. Duplicate skill mentions count once (strictest state), nonnumeric experience wording is subsumed by a numeric total-years minimum, and unresolved lines under Requirements/Preferred headings count as UNVERIFIED; all exclusions are listed in `excluded_findings`. `confidence` reports `evidence_coverage` (weighted share of determined states), `score_ceiling`, `confirmed_shortfall`, a level and one of four interpretations (score ≥60 is high; coverage ≥75% is strong). Weights are 40/25/20/15 by default and configurable only to total 100. Missing required-skill or duty categories, missing ID coverage, or omitted explicit numeric experience still block scoring. The score is **technical evidence fit, not hiring probability**; Module 2 eligibility never changes. Calibration evidence: `tests/test_scoring_calibration.py`, `tests/fixtures/scoring_calibration.json`, ignored report `work/MODULE_3B1_SCORING_CALIBRATION.md`.
 
-Gemini output originally supplied long quotations, then candidate evidence IDs, skill IDs and a matched boolean; live attempts failed on unsupported excerpts, mismatched IDs, listed-only project citations, inconsistent flags and `skill_not_in_item`. Those contracts were removed. The current numbered-item/role-only contract succeeded once live. On 2026-10-29, job 22 returned all 30 IDs, validated and saved score **0**: components 0/40, 0/25, 0/20, 0/15; 0 MATCHED, 0 PARTIAL, 1 UNMATCHED (2+ years versus approved 1.25), 33 UNVERIFIED. Pakistan eligibility stayed UNVERIFIED. A second local cache lookup made zero SDK requests. One success proves plumbing, not ranking calibration; a broad alternative-language clause and conservative duty evidence explain much of the zero.
-
-Assessments are separate `ai_assessments` rows. Identity includes job ID, profile version/hash, job-content fingerprint, model and rule hash. Rule hash includes prompt/schema/evidence/requirement/scoring/screening versions and weights; changed inputs make prior rows stale rather than deleting them. `results` flags staleness. Invalid JSON, schema, unsupported IDs or low evidence coverage does not write a score; successful earlier batch items survive later failures. Token usage is stored when supplied by the SDK. Current live request/response versions are in `matching.py` and `requirements.py`; use those constants rather than older report examples.
+Assessments are separate `ai_assessments` rows. Identity includes job ID, profile version/hash, job-content fingerprint, model and rule hash; changed inputs make prior rows stale rather than deleting them.
 
 ## Experience in Whole Months
 
@@ -145,7 +143,7 @@ The row is an additive `ai_assessments` insert (model `claude-session`, `claude-
 
 ## Module 3B.2 — Local Rankings and Manual Eligibility Review
 
-`ranking.py` ranks **current** assessments from stored data; it never calls Gemini or a collector and never recomputes scores (it does not import `score_resolved`). Population = `matching.candidates()` (relevant, active, listed, effective Module 2 status ELIGIBLE or UNVERIFIED; stale classification = UNVERIFIED; INELIGIBLE excluded; `--include-history` adds closed/unknown jobs labeled `recommended: false` and sorted last). An assessment is **current** only if its profile hash, job fingerprint and rule hash match today's; otherwise the job is `stale` (it has older rows) or `missing`, and appears only in `rank queue` with no score. Sort key: recommended, interpretation group (strong-high, limited-high, confirmed-gap-low, unresolved-low), thin posting last, −score, −evidence coverage, −scored findings, confirmed gaps, Module 2 ELIGIBLE before UNVERIFIED, job id. Thin = applicable weight ≤ 60 or fewer than 4 scored findings; flags also include `low_evidence_coverage` (<50%), `preferences_not_extracted`, `unmet_experience_minimum`, `eligibility_review_pending` (score ≥ 60, Module 2 not ELIGIBLE, no evidence-citing review) and `manual_review_confirmed_restricted`. `rank explain` separates `confirmed_gaps` (poor suitability, UNMATCHED) from `insufficient_information` (unresolved requirements, unresolved duties, unscored hiring conditions), lists findings with requirement and profile evidence IDs, skips findings the score excluded, and shows every stored assessment with stale reasons. Application URL is shown only when the source supplied one; no salary, country or authorization is inferred.
+`ranking.py` ranks **current** assessments from stored data; it never calls an API or a collector and never recomputes scores (it does not import `score_resolved`). Population = `matching.candidates()` (relevant, active, listed, effective Module 2 status ELIGIBLE or UNVERIFIED; stale classification = UNVERIFIED; INELIGIBLE excluded; `--include-history` adds closed/unknown jobs labeled `recommended: false` and sorted last). An assessment is **current** only if its profile hash, job fingerprint and rule hash match today's; otherwise the job is `stale` (it has older rows) or `missing`, and appears only in `rank queue` with no score. Sort key: recommended, interpretation group (strong-high, limited-high, confirmed-gap-low, unresolved-low), thin posting last, −score, −evidence coverage, −scored findings, confirmed gaps, Module 2 ELIGIBLE before UNVERIFIED, job id. Thin = applicable weight ≤ 60 or fewer than 4 scored findings; flags also include `low_evidence_coverage` (<50%), `preferences_not_extracted`, `unmet_experience_minimum`, `eligibility_review_pending` (score ≥ 60, Module 2 not ELIGIBLE, no evidence-citing review) and `manual_review_confirmed_restricted`. `rank explain` separates `confirmed_gaps` (poor suitability, UNMATCHED) from `insufficient_information` (unresolved requirements, unresolved duties, unscored hiring conditions), lists findings with requirement and profile evidence IDs, skips findings the score excluded, and shows every stored assessment with stale reasons. Application URL is shown only when the source supplied one; no salary, country or authorization is inferred.
 
 **Review safety rules (final 3B.2).** A current, evidence-backed newest review of `confirmed_restricted` removes the job from the recommended ranking: `rank list` prints it in a separate `restricted_not_recommended` section with `rank: null`, `recommendation: not_recommended_manual_restriction`; `--hide-restricted` / `--only-restricted` control the section; `rank queue` excludes it (`restricted_not_queued` counts assessment-less ones) so no billable assessment is spent on it; `rank explain` and `review show` always show it. Scores, assessments, reviews and classification history are untouched, and Module 2 status is never changed. Counts partition the population: restricted jobs are counted once under `restricted_not_recommended`; `current`, `stale` and `awaiting_assessment` count only unrestricted jobs.
 
@@ -161,7 +159,7 @@ Default DB is `data/jobs.sqlite3`; relative paths resolve from the selected conf
 
 ## Configuration, Commands and Operations
 
-Install locally: `py -3.13 -m venv .venv`; `.\.venv\Scripts\python.exe -m pip install -e '.[test]'`. Main config is `config.toml`; put personal overrides in ignored `config.local.toml` and pass `--config`. `SourceConfig` controls board/company/region, `enabled`, page size/max pages, interval, cooldown, detail fetching and empty-feed confirmation; `Settings` controls HTTP timeout/retries; `[matching]` controls LLM cap/retries/timeout/weights. `GEMINI_API_KEY`, optional `GEMINI_MODEL`, optional `HIMALAYAS_API_KEY` are environment variables, never committed.
+Install locally: `py -3.13 -m venv .venv`; `.\.venv\Scripts\python.exe -m pip install -e '.[test]'`. Main config is `config.toml`; put personal overrides in ignored `config.local.toml` and pass `--config`. `SourceConfig` controls board/company/region, `enabled`, page size/max pages, interval, cooldown, detail fetching and empty-feed confirmation; `Settings` controls HTTP timeout/retries; `[matching]` holds the score weights. The optional `HIMALAYAS_API_KEY` is an environment variable, never committed.
 
 | Command | Purpose and network behavior |
 |---|---|
@@ -173,12 +171,8 @@ Install locally: `py -3.13 -m venv .venv`; `.\.venv\Scripts\python.exe -m pip in
 | `migrate` | Local DB open/migrate/backup; check status |
 | `process` | Local Module 2 classification/write |
 | `results [--status ...] [--category ...] [--job-id N] [--include-history]` | Local Module 2 read |
-| `gemini-check [--model MODEL]` | **Live synthetic Gemini request** |
 | `profile import/preview/export/approve [--file PATH] [--output PATH]` | Local profile workflow; import/approve write |
 | `match candidates [--limit N] [--job-id N] [--include-history]` | Local queue preview |
-| `match analyze [--limit N] [--job-id N] [--include-history] [--model M] [--live]` | Offline by default; `--live` sends job items to Gemini and may bill |
-| `match rescore [--job-id N] [--include-history] [--model M]` | Local write; re-scores saved classifications under current scoring/evidence rules when prompt, schema, extractor, screening, weights, job content and profile are proven identical; adds a new provenance-labeled row |
-| `match results [--job-id N] [--include-history] [--model M]` | Local saved assessments/staleness, with `assessment_mode` and `provenance` |
 | `match judge-export --job-id N [--output PATH]` | Local read; writes the session-judgment review packet to ignored `work/judgments/` (no database write, no network) |
 | `match judge-import --file PATH` | Local write; validates a session verdict file, then adds one `session_judgment` row (verified backup before the first); an invalid file saves nothing and exits 1 |
 | `rank list [--eligibility E] [--confidence C] [--min-score N] [--source S] [--limit N] [--include-history] [--hide-restricted | --only-restricted] [--model M] [--json]` | Local read; recommended ranking plus a separate non-recommended manually-restricted section |
@@ -186,7 +180,7 @@ Install locally: `py -3.13 -m venv .venv`; `.\.venv\Scripts\python.exe -m pip in
 | `rank queue [--assessment-status stale or missing] [--source S] [--limit N] [--include-history] [--json]` | Local read; relevant jobs without a current assessment (no score) |
 | `review list, show or add [--job-id N] [--status S --explanation T --evidence E] [--outdated] [--json]` | `list`/`show` local read (`--outdated`: only reviews needing reverification); `add` appends one manual eligibility review (creates the table after a backup) |
 
-All except `gemini-check` also accept `--config PATH`. Working PowerShell sequence:
+All accept `--config PATH`. Working PowerShell sequence:
 
 ```powershell
 Set-Location 'C:\job scraper'
@@ -200,15 +194,13 @@ $py = '.\.venv\Scripts\python.exe'
 # Review and correct the ignored JSON locally.
 & $py -m job_scraper profile approve --file 'data\candidate-profile-review.json'
 & $py -m job_scraper match candidates --limit 5
-& $py -m job_scraper match analyze --job-id 22 --limit 1 # offline
-# Only after explicit authorization for a bounded paid request:
-& $py -m job_scraper match analyze --live --job-id 22 --limit 1 --model gemini-3.5-flash-lite
-& $py -m job_scraper match results --job-id 22
+& $py -m job_scraper match judge-export --job-id 22
+& $py -m job_scraper match judge-import --file work/judgments/job-22.json
 ```
 
 Tests/checks: `& $py -m pytest -q tests/test_requirement_inventory.py`; `& $py -m pytest -q`; `.\.venv\Scripts\ruff.exe check job_scraper tests`; `.\.venv\Scripts\ruff.exe format --check job_scraper tests`; `& $py -m pip check`; `git diff --check`; `git status --short`. Integrity without opening a writer: `& $py -c "import sqlite3; d=sqlite3.connect('file:data/jobs.sqlite3?mode=ro',uri=True); print(d.execute('PRAGMA integrity_check').fetchone()[0])"`. For a newly created DB, opening `Store` may migrate; back up first.
 
-Troubleshooting: HTTP 504/5xx is a temporary server category; inspect source run stats and retry only within cooldown/terms. Missing Gemini key: set it locally with the provided PowerShell script, open a new terminal, never paste into chat. Invalid profile: validate exact `CandidateProfile` schema, review lengths and PII; do not weaken checks or invent CV facts. Zero matching candidates: inspect lifecycle/listing and Module 2 status; unknown history needs explicit `--include-history`, not recollection by default. Stale assessment: inspect profile hash, job fingerprint, model and rule versions; reanalysis needs authorization if live. Evidence validation: use safe stage/field/reason/requirement ID/context, fix deterministic checks or source parsing offline; do not auto-accept unsupported Gemini claims or retry paid calls silently.
+Troubleshooting: HTTP 504/5xx is a temporary server category; inspect source run stats and retry only within cooldown/terms. Invalid profile: validate exact `CandidateProfile` schema, review lengths and PII; do not weaken checks or invent CV facts. Zero matching candidates: inspect lifecycle/listing and Module 2 status; unknown history needs explicit `--include-history`, not recollection by default. Stale assessment: inspect profile hash, job fingerprint, model and rule versions; judge the job again. Evidence validation: use safe stage/field/reason/requirement ID/context, fix deterministic checks or source parsing offline; do not auto-accept unsupported claims.
 
 ## Security, Privacy and Product Rules
 
@@ -222,15 +214,14 @@ Troubleshooting: HTTP 504/5xx is a temporary server category; inspect source run
 | No closure from partial/failed scan | `runner.collect`, `storage.finish_scan`; `test_hardening.py` |
 | Preserve source data and history | `storage.upsert`, `processing.ensure_schema` triggers, `migrations.migrate_v2`; `test_storage.py`, `test_processing.py` |
 | No invented candidate facts or double-counted experience | `candidate.CandidateProfile`, `evidence.build_skill_catalog`, `evidence.resolve_job_requirements`; `test_evidence.py`, `test_match_decisions.py` |
-| Gemini classifies numbered source items; Python checks support and scores | `requirements.resolve_classifications`, `matching.score_resolved`; `test_requirement_inventory.py`, `test_matching.py` |
+| A judge classifies numbered source items; Python checks support and scores | `requirements.resolve_classifications`, `matching.score_resolved`; `test_requirement_inventory.py`, `test_matching.py` |
 | Network/billable actions are explicit and bounded; no auto-apply | `cli.main`, `runner.collect`, `matching.analyze`; `test_runner_cli.py`, `test_matching.py` |
 
 Decisions and tradeoffs: SQLite plus single-writer lock fits personal use and avoids infrastructure. A strict UNVERIFIED state preserves possible opportunities and protects against false eligibility; it requires manual review. Separate source observations prevent one feed from erasing another's evidence. An append-only history and cache-rule versions make rule changes auditable. A deterministic score is inspectable but intentionally conservative; it may under-credit transferable work. Replacing model-selected candidate IDs/quotes with local evidence and role-only numbered item classification removed several observed hallucination/formatting failure modes. No automatic applications or hidden paid calls are acceptable.
 
 ## Important Pitfalls
 
-- Do not treat older reports as live truth: Module 3B.1's current request does **not** send candidate data or ask Gemini for skills/score.
-- Do not call `--live` or `gemini-check` while “just testing” without explicit authorization; `--live` may use SDK retries unless configured to zero.
+- Do not treat older reports as live truth: Module 3B.1's current request describes the removed Gemini request.
 - A low score can mean many UNVERIFIED items, not proven unsuitability. Read `confidence.evidence_coverage`, `score_ceiling` and `interpretation` with the score.
 - A rank is not a recommendation to apply: only one real job is scored. Read the thin, coverage and eligibility flags, not the position alone.
 - `legacy` helpers `matching.score`, `matching.validate_evidence`, `matching._signals_from_findings` and `evidence.resolve` are used only by old tests; calibrate `score_resolved` and `resolve_job_requirements`.
@@ -273,7 +264,7 @@ Refresh update (2026-11-04, uncommitted): screening is `pakistan-0-3-v3.9`, requ
 - Senior set-aside: unjudged jobs with a senior-type title are skipped by the judging queue helper and counted as "set aside without judging" on the Focus page; they stay in Job Explorer.
 - Backup pruning: `backups-prune` (dry run by default; `--apply` deletes) removes old `jobs-*.sqlite3` backups beyond `--keep-days` (14) and `--keep-newest` (3). Link-check backups are written only before a closure and the newest 3 are kept.
 - The Focus page shows a freshness line (last collection, oldest source, last judged, last link sync) and warns when the oldest source was last collected 7 or more days ago. Old status entries live in `PROJECT_STATUS_ARCHIVE.md`.
-- Judging plan: `judging-plan` writes `work/judgments/NEW_COLLECTION_PLAN.md` from the matching population after cheap filters (senior title, non-English via `language.foreign_language`, over-long description, already judged or skipped); `work/collect_all.sh` runs it after `process`. It reads no network and calls no Gemini.
+- Judging plan: `judging-plan` writes `work/judgments/NEW_COLLECTION_PLAN.md` from the matching population after cheap filters (senior title, non-English via `language.foreign_language`, already judged or skipped); `work/collect_all.sh` runs it after `process`. It reads no network and calls no Gemini. Since 2026-12-07 there is no description length limit for judges: packets and job exports carry the whole posting.
 - Lean judge packets: `match judge-export --job-id N --no-profile` omits the CV from the packet and writes it once to `profile-<hash12>.json`; the judge reads that file once per session. Run judge imports one at a time (one writer lock).
 - Unscored postings: a posting with no scorable requirements or duties is saved by the judge importer without a fit score (`result.unscored`), only as UNVERIFIED or INELIGIBLE; it can never be Eligible. Do not label filler lines as duties to pass coverage.
 - Cloud judging: `judging-export` writes jobs, lean packets, the CV profile, cloud rules and the bundled checker into the private repo `job-scraper-judging`; cloud judges write `verdicts/N.json` and check them with `python -m job_scraper.judgecheck`; `judging-import` validates and saves them (dry run by default). The real importer stays the authority. Cloud routines must have no connectors attached (the server attaches the account's connectors unless `clear_mcp_connections` is set).

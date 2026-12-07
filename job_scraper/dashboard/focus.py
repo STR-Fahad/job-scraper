@@ -427,6 +427,11 @@ def _card(item, csrf, next_path, view) -> str:
         f"{' (stale)' if item['classification_stale'] else ''}</span>"
         f'<span class="chip">Experience: {e(item["experience"])}</span>'
         + (
+            '<span class="chip">Visa sponsorship / relocation offered</span>'
+            if item.get("relocation")
+            else ""
+        )
+        + (
             f'<span class="chip">Evidence coverage {e(item["coverage"])}%</span>'
             if item.get("coverage") is not None
             else ""

@@ -1,6 +1,6 @@
 """Deterministic, explainable local ranking of current AI assessments (Module 3B.2).
 
-Reads stored data only: no Gemini request, collection or network access, and no
+Reads stored data only: no API request, collection or network access, and no
 new scoring or eligibility logic. A technical score is evidence fit with the
 approved profile; it is not a hiring probability and never changes Module 2.
 Sort order (ascending key, so the first row is the best):
@@ -246,7 +246,7 @@ def build(store, config, *, include_history=False, model=None, job_id=None) -> l
     stored: dict[int, list] = {}
     judged: dict[int, list] = {}
     for r in store.db.execute("SELECT * FROM ai_assessments ORDER BY id DESC"):
-        # Session judgments are additive rows kept apart from the Gemini/offline assessments.
+        # Session judgments are additive rows kept apart from older, retired Gemini assessments.
         target = judged if r["model"].startswith(judge.MODEL_PREFIX) else stored
         target.setdefault(r["job_id"], []).append(r)
     manual = reviews.latest(store, reviews.fingerprints(store))
@@ -484,9 +484,8 @@ def queue(
             r["restricted"] and r["assessment_status"] != "current" for r in population
         ),
         "next_step": (
-            "`match rescore` re-scores compatible saved classifications offline; otherwise "
-            "`match analyze --live` sends job text to Gemini and is billable (needs your "
-            "authorization)."
+            "Judge a job with `match judge-export` and `match judge-import`, or send a batch "
+            "with `judging-export`."
         ),
         "awaiting": [
             {

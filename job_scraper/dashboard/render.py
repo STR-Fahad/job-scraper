@@ -127,7 +127,7 @@ REASONS = {
     "poor_fit": "Poor fit: the approved profile supports only a small share of the mandatory requirements.",
 }
 MODE_LABELS = {
-    "live": "Gemini assessment",
+    "live": "Gemini assessment (retired)",
     "offline_rescore": "Offline rescore of a Gemini assessment",
     "session_judgment": "Claude session judgment",
 }
@@ -165,9 +165,6 @@ DIMENSION_LABELS = {
     "restrictions": "Employment restrictions",
     "workplace": "Workplace",
 }
-CLI_ASSESS = (
-    ".venv\\Scripts\\python.exe -m job_scraper match analyze --live --job-id {id} --limit 1"
-)
 
 
 def e(value) -> str:
@@ -678,7 +675,7 @@ def judgment_panel(explain) -> str:
     )
 
 
-def assessment_panel(detail, cli_hint) -> str:
+def assessment_panel(detail) -> str:
     entry, explain = detail["entry"], detail["explanation"]
     history = detail["assessments"]
     out = []
@@ -700,10 +697,8 @@ def assessment_panel(detail, cli_hint) -> str:
                 if stale
                 else "No assessment exists yet. This is not a score of 0."
             )
-            + f'<br><span class="small mute">Assessing sends the job text to Gemini and is billable; '
-            f"the dashboard never does it. Run, after your explicit decision: "
-            f"<code>{e(cli_hint)}</code><br>Or compare it with the CV locally, with no API call, "
-            f"in a Claude Code session: <code>{e(CLI_JUDGE.format(id=detail['job']['id']))}</code>"
+            + f'<br><span class="small mute">Compare it with the CV in a Claude Code session: '
+            f"<code>{e(CLI_JUDGE.format(id=detail['job']['id']))}</code>"
             f"</span></div>"
         )
     else:
@@ -912,7 +907,7 @@ def job_page(detail, csrf, next_path) -> str:
         + "<h2>Module 2 screening</h2>"
         + module2_panel(detail["classification"], row)
         + "<h2>Module 3 technical match</h2>"
-        + assessment_panel(detail, CLI_ASSESS.format(id=job["id"]))
+        + assessment_panel(detail)
         + judgment_panel(detail["explanation"])
         + "<h2>Manual eligibility reviews</h2>"
         + review_panel(detail, csrf, next_path)
@@ -997,9 +992,8 @@ def rankings(ranked, queue, params, profile) -> str:
     )
     awaiting = (
         f"<h2>Awaiting assessment ({queue['count']})</h2>"
-        '<p class="small mute">No current assessment, so no score (never 0). The dashboard does not call Gemini. '
-        "After your explicit decision, assess one job with "
-        "<code>python -m job_scraper match analyze --live --job-id ID --limit 1</code> (billable).</p>"
+        '<p class="small mute">No current assessment, so no score (never 0). '
+        "Judge one job with <code>python -m job_scraper match judge-export --job-id ID</code>.</p>"
         + (
             f"<table><tr><th>Job</th><th>Module 2</th><th>Assessment</th></tr>{waiting}</table>"
             + (

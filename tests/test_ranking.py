@@ -555,7 +555,7 @@ def test_ranking_is_read_only_and_never_recomputes_scores(store):
     ranking.queue(store, CONFIG)
     ranking.explain(store, CONFIG, ids["a"])
     assert _tables(store) == before
-    assert not hasattr(ranking, "score_resolved") and not hasattr(ranking, "genai")
+    assert not hasattr(ranking, "score_resolved")
     saved = json.loads(
         store.db.execute(
             "SELECT result FROM ai_assessments WHERE job_id=?", (ids["a"],)

@@ -14,7 +14,7 @@ from .models import Job
 from .screening import CATEGORIES as CATEGORIES
 from .screening import classify
 
-VERSION = "pakistan-0-3-v3.11"
+VERSION = "pakistan-0-3-v3.12"  # v3.12: relocation offers
 
 DIMENSIONS = ("category", "experience", "geography", "restrictions", "workplace")
 
