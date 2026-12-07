@@ -2,11 +2,15 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
-## 2026-12-07 — Gemini removed (uncommitted; full pytest 1172 passed, Ruff clean, on the same tree)
+## 2026-12-07 — Relocation / visa sponsorship exception (code commit `a5e19b6`, tag `relocation-exception-gemini-removal`; full pytest 1172 passed, Ruff, pip check and git whitespace check clean)
+
+The user would relocate for a sponsored job. `screening.relocation_offer` (Module 2 `pakistan-0-3-v3.12`) turns a country or remote-only block into UNVERIFIED when the posting offers visa sponsorship or relocation help; a refusal cancels it. The judge rules and a dashboard chip say the same. All jobs were reprocessed (backup `jobs-pre-relocation-*`): 127 unblocked, 78 software, no verdict lost. Known limit: bounded English wording; the dashboard has not been restarted on this code.
+
+## 2026-12-07 — Gemini removed (commit `a5e19b6`; full pytest 1172 passed, Ruff clean)
 
 Removed `gemini.py`, `gemini-check`, `match analyze/rescore/results`, the key setup script, the `google-genai` dependency and the `[matching]` request settings. Saved assessments are untouched. All 26,914 job fingerprints and the rule hash are identical before and after, so saved verdicts stay valid. Gemini-only tests were deleted; scoring tests now save through `tests/assessing.py`. Older entries below that mention Gemini are history.
 
-## 2026-12-07 — Judges get long descriptions too (uncommitted; full pytest 1205 passed, Ruff and pip check clean, on a tree that also held other uncommitted relocation changes)
+## 2026-12-07 — Judges get long descriptions too (commit `a5e19b6`; 1205 tests passed before the Gemini-only tests were deleted)
 
 Judge exports and `judging-plan` no longer refuse or leave out descriptions over 12,000 characters. Job fingerprints are unchanged, so saved verdicts stay valid. 306 stored jobs are over the old limit (279 active, longest 21,811 characters). Not yet run: a real export or cloud judging of one of them.
 
