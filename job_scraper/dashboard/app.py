@@ -8,6 +8,7 @@ existing writer lock. Nothing here starts a collector or an assessment.
 import hmac
 import secrets
 import socketserver
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -292,7 +293,7 @@ class Dashboard:
             return self.respond("", 303, self.redirect(target, notice=message))
         except ValueError as exc:
             return self.respond("", 303, self.redirect(target, error=str(exc)))
-        except OSError as exc:
+        except (OSError, sqlite3.OperationalError) as exc:
             return self.respond(
                 "", 303, self.redirect(target, error=f"Database is busy ({exc}); try again.")
             )

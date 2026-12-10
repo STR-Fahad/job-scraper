@@ -7,10 +7,7 @@ answers. Each row stores the tag and assessment the user saw. The newest row per
 current pick; `cleared` withdraws a pick. Rows cannot be updated or deleted.
 """
 
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 
 TABLE = "fit_feedback"
 VERDICTS = ("good_fit", "not_for_me", "cleared")
@@ -39,33 +36,17 @@ def _columns(db) -> set[str]:
     return {row[1] for row in db.execute(f"PRAGMA table_info({TABLE})")}
 
 
-def _backup(store, label: str) -> None:
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if not path:
-        return
-    folder = Path(path).parent / "backups"
-    folder.mkdir(exist_ok=True)
-    stamp = f"{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
-    backup = folder / f"{Path(path).stem}-{label}-{stamp}.sqlite3"
-    with closing(sqlite3.connect(backup)) as target:
-        store.db.backup(target)
-        if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise ValueError("Feedback backup failed integrity check")
-
-
 def ensure_schema(store) -> None:
-    """Create the table (or add the reasons column to an earlier one) after a verified backup."""
+    """Create the table (or add the reasons column to an earlier one)."""
     if has_schema(store.db):
         if "reasons" not in _columns(store.db):
-            _backup(store, "pre-feedback-reasons")
             with store.db:
                 store.db.execute(f"ALTER TABLE {TABLE} ADD COLUMN reasons TEXT")
         return
-    _backup(store, "pre-feedback")
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")
         # job_id is deliberately not a foreign key: a pick must survive job deduplication.
-        store.db.execute(f"""CREATE TABLE {TABLE} (
+        store.db.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
             id INTEGER PRIMARY KEY,
             job_id INTEGER NOT NULL,
             verdict TEXT NOT NULL CHECK(verdict IN ('good_fit','not_for_me','cleared')),
@@ -75,10 +56,10 @@ def ensure_schema(store) -> None:
             final_code TEXT,
             assessment_id INTEGER,
             created_at TEXT NOT NULL)""")
-        store.db.execute(f"CREATE INDEX fit_feedback_job ON {TABLE}(job_id, id)")
+        store.db.execute(f"CREATE INDEX IF NOT EXISTS fit_feedback_job ON {TABLE}(job_id, id)")
         for action in ("UPDATE", "DELETE"):
             store.db.execute(
-                f"CREATE TRIGGER fit_feedback_no_{action.lower()} "
+                f"CREATE TRIGGER IF NOT EXISTS fit_feedback_no_{action.lower()} "
                 f"BEFORE {action} ON {TABLE} BEGIN "
                 "SELECT RAISE(ABORT, 'fit feedback is append-only'); END"
             )

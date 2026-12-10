@@ -7,6 +7,7 @@ from .jobicy import JobicyCollector
 from .lever import LeverCollector
 from .realworkfromanywhere import RealWorkFromAnywhereCollector
 from .remotefirstjobs import RemoteFirstJobsCollector
+from .remotejobs import RemoteJobsCollector
 from .remoteok import RemoteOkCollector
 from .remotive import RemotiveCollector
 from .weworkremotely import WeWorkRemotelyCollector
@@ -26,4 +27,5 @@ COLLECTORS = {
     "fourdayweek": FourDayWeekCollector,
     "remotefirstjobs": RemoteFirstJobsCollector,
     "realworkfromanywhere": RealWorkFromAnywhereCollector,
+    "remotejobs": RemoteJobsCollector,
 }

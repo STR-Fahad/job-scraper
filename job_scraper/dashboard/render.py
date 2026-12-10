@@ -273,8 +273,8 @@ def sync_box(state, *, link=True) -> str:
     return (
         '<div class="notice info syncbox"><b>Syncing in the background</b> · '
         f"{e(state.get('label') or 'starting')}{e(detail)}{bar}"
-        f'<div class="mute">Running for {running}. The database is locked to other commands '
-        f"until it finishes.{watch}</div></div>"
+        f'<div class="mute">Running for {running}. You can keep working while it runs.'
+        f"{watch}</div></div>"
     )
 
 
@@ -331,7 +331,7 @@ def concept_note() -> str:
     return (
         '<div class="card small mute"><b>Four independent things:</b> the <b>source state</b> '
         "(does the provider still list the job?), <b>Module 2 eligibility</b> (rule-based screening "
-        "for a Pakistan-based 0–3-year profile; UNVERIFIED means unknown, not rejected), the "
+        "for a Pakistan-based 0–4-year profile; UNVERIFIED means unknown, not rejected), the "
         "<b>technical match</b> (evidence fit with your approved CV; not eligibility) and "
         "<b>your application status</b>. None of them implies another.</div>"
     )

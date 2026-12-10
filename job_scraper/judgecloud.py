@@ -20,6 +20,7 @@ from pathlib import Path
 from . import judge
 from .judge import JudgmentError
 from .judgeplan import build_plan, logged_skips, planned_elsewhere
+from .locking import one_at_a_time
 from .storage import Store
 from .verdictcache import VerdictCache, sha256_text
 
@@ -68,6 +69,8 @@ You have no database and no other tools than the shell and the files in this rep
   `eligibility` item with verdict `partial`, quoting the offer, and use reason code `relocation_offered`
   (UNVERIFIED unless everything else is clearly met). A posting that says it does not sponsor, or that
   requires existing citizenship, a security clearance or current work authorization, stays INELIGIBLE.
+  A `visaSponsorship` line in the restrictions field (the source lists the job as sponsoring) counts as such
+  an offer unless the posting text refuses.
 - Language: a mandatory (not "a plus") German, Dutch, French or other non-English language requirement is an
   `eligibility` item, not_met, quoted; INELIGIBLE the same way (mandatory_language_requirement). A posting
   written entirely in another language: skip it.
@@ -112,6 +115,13 @@ or INELIGIBLE: mark every line `nonreq` / `not_applicable` (except hiring-condit
 for such a posting is refused: use UNVERIFIED. If the posting does state requirements or duties inside its
 paragraphs, label those lines honestly as req/duty.
 
+## Year numbers that are not requirements
+Check every line with a number of years: is it asked of the candidate? Company age or history ("For over 20 years,
+the company has..."), a benefit or tenure schedule ("a sabbatical after 3 years"), and marketing lines are not.
+Mark each such line `kinds: ["nonreq"]`, `verdict: "not_applicable"`, `"not_a_requirement": true`, with the line in
+`job_quote` and the reason in `note`. It then counts for nothing. The checker refuses this
+(`not_a_requirement_refused`) on a line that plainly asks the candidate for years: mark that one `exp`.
+
 ## Fixing checker problems (the checker applies the importer's rules)
 - `restriction_discarded` (R0xx): the line mentions remote, hybrid, office, visa, relocation, "apply" and similar and
   cannot be `nonreq`. Make it `kinds: ["eligibility"]` with `verdict: "unclear"` (or `not_met` if the posting states
@@ -123,8 +133,8 @@ paragraphs, label those lines honestly as req/duty.
   or culture line. Use `req` with `unclear` (or `partial` with evidence) and say in `note` that nothing checkable is
   asked.
 - `experience_minimum_misclassified`: a line the checker reads as a years minimum must include `exp`. Mark it `exp`
-  and give the verdict the next problem names; if it is really company history or a benefit, say so in `note` and
-  do not let that line decide the overall verdict. Never claim a year count the CV does not show.
+  and give the verdict the next problem names. If the years are not asked of the candidate, dismiss the line as
+  described under "Year numbers that are not requirements" instead. Never claim a year count the CV does not show.
 - `experience_verdict_contradicts_python`: the checker compares years against the approved months itself. Use the
   verdict it names (`met` or `not_met`) on that `exp` line. A gap under 12 months can never make the overall
   decision INELIGIBLE (use UNVERIFIED).
@@ -161,6 +171,10 @@ def bundle_code(destination: Path) -> int:
     return sum(1 for _ in target.rglob("*.py"))
 
 
+JUDGING_WAIT = 900  # seconds an export or import waits for another one
+
+
+@one_at_a_time("judging", wait=JUDGING_WAIT, only_apply=False)
 def export_batch(
     database,
     config,
@@ -188,7 +202,8 @@ def export_batch(
             time.sleep(wait)
     exported, refused, assignment = [], {}, {}
     stamp = f"{datetime.now(UTC):%Y%m%d}"
-    with store:
+    # One snapshot for the whole export: the expiry scan runs once, not several times per job.
+    with store, store.snapshot():
         plan = build_plan(
             store,
             skipped=logged_skips(judgments_dir),
@@ -297,6 +312,7 @@ def check_main(argv=None) -> int:
     return 1 if failed else 0
 
 
+@one_at_a_time("judging", wait=JUDGING_WAIT)
 def import_verdicts(
     database,
     config,

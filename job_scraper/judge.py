@@ -32,9 +32,6 @@ no schema change, and no existing row, classification, profile or history is tou
 
 import hashlib
 import json
-import sqlite3
-from contextlib import closing
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -53,7 +50,7 @@ from .evidence import (
     canonical_skill,
     normalize_space,
 )
-from .experience import compare, requirement_in_context
+from .experience import compare, minimum_months, requirement_in_context
 from .matching import (
     _approved_profile,
     _assessment,
@@ -64,6 +61,7 @@ from .matching import (
 )
 from .processing import inspect_results
 from .requirements import ClassifiedRequirements, RequirementItem, extract_requirements
+from .yearlines import states_candidate_requirement
 
 JUDGMENT_VERSION = "judgment-v1"
 LABELER = "claude-session"
@@ -98,6 +96,9 @@ RULES = [
     "Experience minimums are decided by Python from the approved months shown here; for such "
     "an item use met when the gap is 0, otherwise not_met. Do not state years yourself.",
     "nonreq items (headings, benefits, boilerplate) use verdict not_applicable.",
+    "A line with a number of years that is not asked of the candidate (company age or history, a "
+    "benefit or tenure schedule, marketing) is nonreq/not_applicable with not_a_requirement true, "
+    "the line in job_quote and the reason in note. Never use it on a real requirement.",
     "ELIGIBLE: no unmet mandatory item. INELIGIBLE: only for a confirmed experience gap or a "
     "quoted unmet hiring condition (kinds include eligibility). Missing skills alone: UNVERIFIED.",
     "Pakistan hiring is a separate Module 2 status; do not claim an employer will hire there.",
@@ -174,6 +175,8 @@ class Verdict(BaseModel):
     job_quote: str = Field(default="", max_length=800)
     cv_evidence: list[Evidence] = Field(default_factory=list, max_length=6)
     note: str = Field(default="", max_length=500)
+    # The line states a number of years that is not asked of the candidate.
+    not_a_requirement: bool = False
 
 
 class Overall(BaseModel):
@@ -462,6 +465,25 @@ def _parse(path: Path) -> Judgment:
         raise JudgmentError(["file_is_not_valid_json"]) from None
 
 
+def _check_dismissed(entry: Verdict, item: RequirementItem, fail) -> None:
+    """A dismissed year line must be quoted, explained and not a plain requirement."""
+    if entry.kinds != ["nonreq"] or entry.verdict != "not_applicable":
+        fail("not_a_requirement_needs_nonreq_and_not_applicable")
+    if entry.cv_evidence:
+        fail("nonreq_item_cannot_cite_cv_evidence")
+    if minimum_months(item.text) is None:
+        fail("not_a_requirement_only_for_year_lines")
+    if not entry.job_quote or not _contains(item.text, entry.job_quote):
+        fail("job_quote_not_in_item")
+    if not entry.note.strip():
+        fail("not_a_requirement_needs_note")
+    if states_candidate_requirement(item.text):
+        fail(
+            "not_a_requirement_refused",
+            "the line is not clearly about the employer, a benefit or marketing; mark it exp",
+        )
+
+
 def _check_items(judgment: Judgment, ctx: dict) -> list[str]:
     errors: list[str] = []
     items = {item.id: item for item in ctx["inventory"]}
@@ -479,6 +501,9 @@ def _check_items(judgment: Judgment, ctx: dict) -> list[str]:
         item = items.get(rid)
         if item is None:
             fail("unknown_requirement_id")
+            continue
+        if entry.not_a_requirement:
+            _check_dismissed(entry, item, fail)
             continue
         if entry.kinds == ["nonreq"] or item.heading:
             if entry.verdict != "not_applicable":
@@ -683,6 +708,8 @@ def check_with_context(
     errors += _check_items(judgment, ctx)
     result = None
     if not errors:
+        # A dismissed year line is left out of the evidence checks and the score altogether.
+        dismissed = {v.requirement_id for v in judgment.requirements if v.not_a_requirement}
         try:
             classified = ClassifiedRequirements.model_validate(
                 {
@@ -692,12 +719,15 @@ def check_with_context(
                             "parts": [{"kind": k} for k in v.kinds],
                         }
                         for v in judgment.requirements
+                        if v.requirement_id not in dismissed
                     ]
                 }
             )
             judged = {v.requirement_id for v in judgment.requirements}
             inventory = [
-                item for item in ctx["inventory"] if item.section != "location" or item.id in judged
+                item
+                for item in ctx["inventory"]
+                if item.id not in dismissed and (item.section != "location" or item.id in judged)
             ]
             try:
                 result = _assessment(
@@ -737,30 +767,14 @@ def check_with_context(
     return ctx, result, judgment
 
 
-def _backup_first_time(store) -> str | None:
-    """A verified backup before the first session-judgment row is ever added."""
-    if store.db.execute(
-        "SELECT 1 FROM ai_assessments WHERE model LIKE ? LIMIT 1", (MODEL_PREFIX + "%",)
-    ).fetchone():
-        return None
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if not path:
-        return None
-    folder = Path(path).parent / "backups"
-    folder.mkdir(exist_ok=True)
-    target = folder / f"{Path(path).stem}-pre-judgment-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.sqlite3"
-    with closing(sqlite3.connect(target)) as backup:
-        store.db.backup(backup)
-        if backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise JudgmentError(["backup_failed_integrity_check"])
-    return str(target)
-
-
 def import_judgment(store, config: MatchingConfig, path: Path, *, carry_over: bool = False) -> dict:
     """Validate, then save one provenance-labeled row. An invalid file saves nothing."""
     ctx, result, judgment = validate(store, config, path, carry_over=carry_over)
     rules = judgment_rule_hash(config)
     approved = ctx["approved"]
+    # Count and save as one step, so two importers cannot pick the same revision name.
+    store.db.commit()
+    store.db.execute("BEGIN IMMEDIATE")
     taken = store.db.execute(
         """SELECT count(*) FROM ai_assessments WHERE job_id=? AND profile_hash=?
         AND job_fingerprint=? AND rule_hash=? AND model LIKE ?""",
@@ -773,7 +787,6 @@ def import_judgment(store, config: MatchingConfig, path: Path, *, carry_over: bo
         ),
     ).fetchone()[0]
     model = MODEL_PREFIX if not taken else f"{MODEL_PREFIX}-{taken + 1}"
-    backup = _backup_first_time(store)
     disagreements = _cross_check(judgment, result)
     result.update(
         {
@@ -816,7 +829,6 @@ def import_judgment(store, config: MatchingConfig, path: Path, *, carry_over: bo
         "deterministic_score": result["score"],
         "score_ceiling": result["confidence"]["score_ceiling"],
         "cross_check_disagreements": disagreements,
-        "backup": backup,
         "external_requests": 0,
     }
 

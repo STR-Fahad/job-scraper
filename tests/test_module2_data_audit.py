@@ -18,7 +18,7 @@ def years(description):
         ("Experience & Skills:\n5+ years\nPython", "INELIGIBLE", 5),
         ("Experience Required:\n2-3+ years of hands-on\nGit", "ELIGIBLE", 2),
         ("✅  5-7+ years of a strong frontend background.", "INELIGIBLE", 5),
-        ("You have been coding full time professionally for 4 to 5 plus years", "INELIGIBLE", 4),
+        ("You have been coding full time professionally for 4 to 5 plus years", "ELIGIBLE", 4),
         (
             "12+ yrs of relevant industry experience",
             "INELIGIBLE",

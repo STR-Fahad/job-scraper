@@ -11,10 +11,7 @@ application. `Store.upsert` re-points an application to the surviving job when i
 """
 
 import re
-import sqlite3
-from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from urllib.parse import urlsplit
 
 SCHEMA_VERSION = 1
@@ -61,22 +58,10 @@ def has_schema(db) -> bool:
 def ensure_schema(store) -> bool:
     """Create the tracking tables. Returns True if anything was created; repeatable.
 
-    An existing database file is backed up (and the backup checked) before the first
-    migration. The migration is additive only: no existing table is altered.
+    The migration is additive only: no existing table is altered.
     """
     if has_schema(store.db):
         return False
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if path:
-        folder = Path(path).parent / "backups"
-        folder.mkdir(exist_ok=True)
-        backup = (
-            folder / f"{Path(path).stem}-pre-tracking-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.sqlite3"
-        )
-        with closing(sqlite3.connect(backup)) as target:
-            store.db.backup(target)
-            if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise ValueError("Tracking backup failed integrity check")
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")
         store.db.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE} (

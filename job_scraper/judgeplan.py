@@ -72,6 +72,11 @@ def tier(title) -> int:
 
 def build_plan(store, *, skipped=frozenset(), elsewhere=frozenset()) -> dict:
     """The jobs to judge, in order, and how many each filter removed."""
+    with store.snapshot():  # other programs may be saving while this reads
+        return _build_plan(store, skipped, elsewhere)
+
+
+def _build_plan(store, skipped, elsewhere) -> dict:
     judged: dict[int, set[str]] = {}
     for job_id, fingerprint in store.db.execute(
         "SELECT DISTINCT job_id, job_fingerprint FROM ai_assessments WHERE model LIKE ?",

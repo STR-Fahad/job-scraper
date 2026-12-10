@@ -37,11 +37,16 @@ HELP = {
     "INELIGIBLE": "A hard blocker was found, such as an experience minimum far above yours.",
     "REVIEW": "The tool says these are good enough to apply to, but some evidence is only partial. "
     "Say Good fit to move a job to Eligible, or Not for me to move it to Ineligible.",
-    "APPLIED": "Jobs you applied to. Undo moves a job back to Saved and returns it to its filter.",
+    "APPLIED": "Jobs you applied to. Moved forward goes to the next stage (screening, interview, "
+    "offer); Rejected records a no. Correct a mistake under Full details and notes.",
 }
 # A job leaves the decision filters once it is past "saved" or "planned".
 SUBMITTED = frozenset({"APPLIED", "SCREENING", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"})
 STATUS_ORDER = ("APPLIED", "SCREENING", "INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN")
+
+
+# "Moved forward" goes one stage on; a rejected or withdrawn application has no buttons.
+NEXT_STAGE = {"APPLIED": "SCREENING", "SCREENING": "INTERVIEW", "INTERVIEW": "OFFER"}
 
 
 STALE_COLLECTION_DAYS = 7
@@ -336,7 +341,13 @@ def _action(item, csrf, next_path, view) -> str:
 
     pick = (item.get("fit") or {}).get("verdict")
     if view == "APPLIED":
-        buttons = [status("SAVED", "Undo", "Moves the job back to Saved")]
+        current = (item.get("application") or {}).get("status")
+        buttons = []
+        if current in NEXT_STAGE:
+            stage = NEXT_STAGE[current]
+            buttons.append(status(stage, "Moved forward", f"Moves the application to {stage}"))
+        if current not in {"REJECTED", "WITHDRAWN"}:
+            buttons.append(status("REJECTED", "Rejected", "Records that the employer said no"))
     elif pick == "good_fit":
         buttons = [
             status("APPLIED", "Mark applied", "Moves the job to Applied"),

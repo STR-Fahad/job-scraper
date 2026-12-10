@@ -19,11 +19,8 @@ dashboard. The table is derived data, rewritten on every applied run.
 
 import json
 import re
-import sqlite3
 from collections import defaultdict
-from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 
 from .countries import country_code
 
@@ -66,21 +63,9 @@ def has_table(db) -> bool:
 
 
 def ensure_schema(store) -> bool:
-    """Create the link table (additive only). An existing database is backed up first."""
+    """Create the link table (additive only)."""
     if has_table(store.db):
         return False
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if path:
-        folder = Path(path).parent / "backups"
-        folder.mkdir(exist_ok=True)
-        backup = (
-            folder
-            / f"{Path(path).stem}-pre-duplicates-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.sqlite3"
-        )
-        with closing(sqlite3.connect(backup)) as target:
-            store.db.backup(target)
-            if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise ValueError("Duplicate-link backup failed integrity check")
     with store.db:
         store.db.execute(
             f"""CREATE TABLE IF NOT EXISTS {TABLE} (
@@ -246,7 +231,7 @@ def find_links(db) -> tuple[list[dict], dict]:
 
 
 def link_duplicates(store, *, apply=False) -> dict:
-    """Find copies; with `apply`, rewrite the link table (after a backup on first use)."""
+    """Find copies; with `apply`, rewrite the link table."""
     links, stats = find_links(store.db)
     stats["applied"] = bool(apply)
     if apply:

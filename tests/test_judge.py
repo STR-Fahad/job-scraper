@@ -546,7 +546,7 @@ def test_small_experience_gap_cannot_make_a_judgment_ineligible(store, tmp_path)
     assert decide({**old, "findings": [gap21]})["reason_code"] == "experience_gap"
 
 
-def test_first_judgment_makes_a_verified_backup_and_cli_reports_failures(tmp_path, capsys):
+def test_judgment_import_and_cli_reports_failures(tmp_path, capsys):
     config = tmp_path / "config.toml"
     config.write_text(
         'database = "jobs.sqlite3"\n[[sources]]\nsource = "remotive"\n', encoding="utf-8"
@@ -582,17 +582,9 @@ def test_first_judgment_makes_a_verified_backup_and_cli_reports_failures(tmp_pat
     )
     err = capsys.readouterr().err
     assert code == 1 and '"saved": false' in err and "missing_requirement_ids" in err
-    assert (
-        not list((tmp_path / "backups").glob("jobs-pre-judgment-*"))
-        if (tmp_path / "backups").exists()
-        else True
-    )
     good = _write(tmp_path, _verdict(packet), "good.json")
     assert main(["match", "judge-import", "--file", str(good), "--config", str(config)]) == 0
-    backups = list((tmp_path / "backups").glob("jobs-pre-judgment-*.sqlite3"))
-    assert len(backups) == 1
     assert main(["match", "judge-import", "--file", str(good), "--config", str(config)]) == 0
-    assert len(list((tmp_path / "backups").glob("jobs-pre-judgment-*.sqlite3"))) == 1
     assert judge.MODEL_PREFIX == "claude-session"
 
 

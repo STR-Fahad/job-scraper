@@ -20,6 +20,7 @@ class SourceConfig(BaseModel):
     interval_seconds: float = Field(default=2, ge=0.1)
     cooldown_seconds: float = Field(default=0, ge=0)
     fetch_details: bool = True
+    visa_sponsorship: bool = False  # Arbeitnow: also read its visa sponsorship list and mark it
     empty_confirmation_seconds: float = Field(default=3600, ge=0)
 
     @model_validator(mode="after")
@@ -31,6 +32,8 @@ class SourceConfig(BaseModel):
                 raise ValueError("ATS sources require board and company")
         elif self.board:
             raise ValueError("aggregate sources do not accept board identifiers")
+        if self.visa_sponsorship and self.source != "arbeitnow":
+            raise ValueError("visa_sponsorship is supported only for Arbeitnow")
         if self.source != "lever" and self.region != "global":
             raise ValueError("region is supported only for Lever")
         if self.source == "himalayas":
@@ -44,6 +47,7 @@ class SourceConfig(BaseModel):
             "fourdayweek",
             "remotefirstjobs",
             "realworkfromanywhere",
+            "remotejobs",
         }:
             self.interval_seconds = max(self.interval_seconds, 5)
             self.cooldown_seconds = max(self.cooldown_seconds, 21600)

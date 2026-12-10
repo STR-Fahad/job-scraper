@@ -3,8 +3,6 @@
 import hashlib
 import json
 import re
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -60,7 +58,10 @@ SCORE_SEMANTICS = (
 ENGINEERING_TITLE = re.compile(
     r"\b(?:engineer|engineering|developer|programmer|software|backend|back.end|full.stack|"
     r"frontend|front.end|data|machine learning|ml|ai|llm|devops|sre|platform|"
-    r"infrastructure|cloud|rails|python|architect|technical staff|tech lead)\b",
+    r"infrastructure|cloud|rails|python|architect|technical staff|tech lead|"
+    r"java|javascript|typescript|react|node\.js|golang|ruby|php|django|fullstack|swe|"
+    # not "business dev" (sales) or "medical/clinical coding" (records work)
+    r"(?<!business )(?<!biz )dev|(?<!medical )(?<!clinical )coding)\b",
     re.I,
 )
 # Engineering disciplines that are not software: the title has "engineer" but the work is not.
@@ -331,17 +332,6 @@ def ensure_schema(store) -> None:
     }
     if len(tables) == 2:
         return
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if path:
-        folder = Path(path).parent / "backups"
-        folder.mkdir(exist_ok=True)
-        target = (
-            folder / f"{Path(path).stem}-pre-matching-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.sqlite3"
-        )
-        with closing(sqlite3.connect(target)) as backup:
-            store.db.backup(backup)
-            if backup.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise ValueError("Matching backup failed integrity check")
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")
         store.db.execute("""CREATE TABLE IF NOT EXISTS candidate_profiles (

@@ -18,6 +18,20 @@ def without_board_footer(text: str) -> str:
     return text[:-_FOOTER_REACH] + _BOARD_FOOTER.sub("", text[-_FOOTER_REACH:])
 
 
+SPONSOR_KEY = "visa_sponsorship"  # added to an Arbeitnow record found in its sponsorship list
+VISA_RESTRICTION = "visaSponsorship"
+
+
+def keep_visa_mark(old: dict, new: dict) -> None:
+    """Keep the sponsorship mark once seen, so a partly read list cannot outdate a judgment."""
+    mark = (old.get("restrictions") or {}).get(VISA_RESTRICTION)
+    if not mark:
+        return
+    new["restrictions"] = {**(new.get("restrictions") or {}), VISA_RESTRICTION: mark}
+    if isinstance(new.get("raw"), dict):
+        new["raw"][SPONSOR_KEY] = True
+
+
 def keep_known_footer(old: dict, new: dict) -> None:
     """Carry the stored text over into `new` where the two differ only in the board's footer.
 
@@ -50,6 +64,11 @@ def workplace(source, raw):
         "realworkfromanywhere",
     }:
         return "remote"
+    if source == "remotejobs":  # the board is remote-only unless the location says otherwise
+        place = str(raw.get("location") or "").lower()
+        if "hybrid" in place:
+            return "hybrid"
+        return "onsite" if re.search(r"\bon-?site\b", place) else "remote"
     if source == "fourdayweek":
         value = str(raw.get("work_arrangement") or "").lower().replace("-", "")
         return {"remote": "remote", "hybrid": "hybrid", "onsite": "onsite"}.get(value, "unknown")

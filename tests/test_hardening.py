@@ -304,26 +304,22 @@ def test_migration_preserves_rows_raw_and_timestamps(tmp_path):
         assert row["first_seen"] == "2020-01-01" and row["last_seen"] == "2021-01-01"
         assert row["lifecycle_state"] == "unknown"
         assert store.list_jobs() == []
-    backups = list((tmp_path / "backups").glob("*.sqlite3"))
-    assert len(backups) == 1
-    with closing(sqlite3.connect(backups[0])) as backup:
-        assert backup.execute("PRAGMA user_version").fetchone()[0] == 1
     with Store(path) as store:
         assert len(store.list_jobs(True)) == 1
 
 
-def test_single_writer_across_processes(tmp_path):
-    path = tmp_path / "locked.sqlite3"
+def test_two_programs_can_use_the_database_at_once(tmp_path):
+    path = tmp_path / "shared.sqlite3"
     command = [
         sys.executable,
         "-c",
-        "from job_scraper.storage import Store; import sys; s=Store(sys.argv[1]); s.__exit__()",
+        "from job_scraper.storage import Store; import sys\n"
+        "with Store(sys.argv[1]) as s: s.defer_host(sys.argv[2], 1)",
         str(path),
     ]
-    with Store(path):
-        blocked = subprocess.run(command, capture_output=True, text=True)
-        assert blocked.returncode != 0 and "Another writer" in blocked.stderr
-    assert subprocess.run(command, capture_output=True).returncode == 0
+    with Store(path) as store:
+        assert subprocess.run([*command, "other"], capture_output=True).returncode == 0
+        assert store.host_deadline("other") == 1
 
 
 def test_runner_interrupt_does_not_finalize(tmp_path, rows):

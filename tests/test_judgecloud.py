@@ -68,6 +68,21 @@ def test_export_writes_jobs_packets_chunks_profile_and_the_checker(tmp_path):
     assert again["exported"] == []
 
 
+def test_export_scans_for_expired_jobs_once_not_per_job(tmp_path, monkeypatch):
+    database, ids, repo, judgments = _setup(tmp_path)
+    scans = []
+    real = Store.expire_jobs
+
+    def counted(self, now=None):
+        if not self._reading:  # inside a snapshot the scan is skipped
+            scans.append(1)
+        return real(self, now)
+
+    monkeypatch.setattr(Store, "expire_jobs", counted)
+    judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)
+    assert len(scans) == 2  # on opening the database and on entering the snapshot
+
+
 def test_the_offline_check_and_the_import_agree_on_a_good_and_a_bad_verdict(tmp_path, capsys):
     database, ids, repo, judgments = _setup(tmp_path)
     judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)

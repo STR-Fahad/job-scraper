@@ -18,6 +18,7 @@ from job_scraper.http import CollectionError
         "workingnomads",
         "weworkremotely",
         "fourdayweek",
+        "remotejobs",
     ],
 )
 def test_normalization(source, rows, make_collector):
@@ -291,6 +292,7 @@ def test_weworkremotely_refuses_dtd_feeds(make_collector):
         "fourdayweek",
         "remotefirstjobs",
         "realworkfromanywhere",
+        "remotejobs",
     ],
 )
 def test_new_aggregates_are_paced_politely(source):
@@ -382,3 +384,18 @@ def test_rss_feeds_with_a_bare_ampersand_still_parse(make_collector):
         "realworkfromanywhere", handler=lambda request: httpx.Response(200, text=feed)
     )
     assert [j.title for j in collector.collect()] == ["Python Engineer"]
+
+
+def test_remotejobs_reads_each_category_once_per_job(rows, make_collector):
+    one = {**rows["remotejobs"], "search_facts": {"version": "1"}}
+    two = {**rows["remotejobs"], "id": "second", "location": "Remote - Hybrid, Berlin"}
+    pages = [
+        {"data": [one], "pagination": {"has_more": True}},
+        {"data": [two], "pagination": {"has_more": False}},
+    ] + [{"data": [one], "pagination": {"has_more": False}}] * 3
+    collector, calls, stats = make_collector("remotejobs", pages)
+    jobs = list(collector.collect())
+    assert [j.source_id for j in jobs] == [one["id"], "second"] and len(calls) == 5
+    assert "search_facts" not in jobs[0].raw
+    assert [j.workplace_type for j in jobs] == ["remote", "hybrid"]
+    assert jobs[0].restrictions == {"candidate_required_location": "Anywhere in the World"}

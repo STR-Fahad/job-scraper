@@ -21,6 +21,7 @@ Source = Literal[
     "fourdayweek",
     "remotefirstjobs",
     "realworkfromanywhere",
+    "remotejobs",
 ]
 
 

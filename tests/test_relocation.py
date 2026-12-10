@@ -3,8 +3,11 @@
 
 import pytest
 
+from job_scraper.collectors.arbeitnow import ArbeitnowCollector
+from job_scraper.config import SourceConfig
 from job_scraper.judgecloud import CLOUD_RULES
-from job_scraper.models import Job
+from job_scraper.models import Job, Statistics
+from job_scraper.normalization import keep_visa_mark
 from job_scraper.screening import classify, relocation_offer
 
 OFFERS = [
@@ -95,3 +98,48 @@ def test_the_remote_only_rule_also_yields_to_a_relocation_offer():
     assert any(e.rule == "relocation_offered" for e in workplace.evidence)
     refused = classify(job("Relocation package provided. We do not sponsor visas."))
     assert refused.decisions["workplace"].status == "INELIGIBLE"
+
+
+def test_a_source_that_lists_a_job_as_sponsoring_counts_unless_the_text_refuses():
+    listed = job("").model_copy(update={"restrictions": {"visaSponsorship": "listed by Arbeitnow"}})
+    geography = classify(listed).decisions["geography"]
+    assert geography.status == "UNVERIFIED"
+    assert geography.evidence[-1].field == "restrictions.visaSponsorship"
+    refused = job("We do not sponsor visas.").model_copy(
+        update={"restrictions": listed.restrictions}
+    )
+    assert classify(refused).decisions["geography"].status == "INELIGIBLE"
+
+
+def test_arbeitnow_marks_sponsored_jobs_and_adds_those_the_feed_missed():
+    def row(slug):
+        return {
+            "slug": slug,
+            "company_name": "Acme",
+            "title": "Developer",
+            "description": "Python.",
+            "location": "Berlin",
+            "url": f"https://www.arbeitnow.com/jobs/{slug}",
+            "remote": False,
+            "tags": [],
+            "job_types": [],
+            "created_at": 1760000000,
+        }
+
+    asked = []
+
+    class Http:
+        def get(self, url, **kwargs):
+            asked.append(url)
+            names = ["b", "c"] if "visa_sponsorship=true" in url else ["a", "b"]
+            return {"data": [row(n) for n in names], "links": {}}
+
+    config = SourceConfig(source="arbeitnow", visa_sponsorship=True)
+    collector = ArbeitnowCollector(config, Http(), Statistics(source="arbeitnow"))
+    jobs = {j.source_id: j for j in collector.collect()}
+    assert sorted(jobs) == ["a", "b", "c"] and len(asked) == 2
+    assert [bool(jobs[n].restrictions) for n in "abc"] == [False, True, True]
+    later = jobs["b"].model_dump()
+    plain = {"restrictions": {}, "raw": row("b")}
+    keep_visa_mark(later, plain)
+    assert plain["restrictions"] == later["restrictions"]

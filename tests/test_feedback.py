@@ -1,7 +1,6 @@
 """Good fit / Not for me answers: an append-only opinion that moves jobs between dashboard tabs."""
 
 import sqlite3
-from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -58,16 +57,9 @@ def test_latest_follows_the_newest_pick_and_a_cleared_pick_is_not_a_pick(store):
     ]
 
 
-def test_the_table_is_append_only_and_created_after_a_verified_backup(store, tmp_path):
+def test_the_table_is_append_only(store):
     assert not feedback.has_schema(store.db)
     feedback.record(store, 1, "good_fit")
-    pattern = "jobs-pre-feedback-*.sqlite3"
-    backups = list((tmp_path / "backups").glob(pattern))
-    assert len(backups) == 1
-    feedback.record(store, 1, "not_for_me")  # no second backup
-    assert len(list((tmp_path / "backups").glob(pattern))) == 1
-    with closing(sqlite3.connect(backups[0])) as saved:
-        assert saved.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
         store.db.execute("UPDATE fit_feedback SET verdict='good_fit'")
     with pytest.raises(sqlite3.DatabaseError, match="append-only"):
@@ -262,7 +254,7 @@ def test_reasons_are_validated_ordered_and_stored(store):
     assert plain["reasons"] is None and plain["reason_list"] == []
 
 
-def test_an_earlier_table_without_reasons_gets_the_column_after_a_backup(tmp_path):
+def test_an_earlier_table_without_reasons_gets_the_column(tmp_path):
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as opened:
         opened.upsert(job())
@@ -279,7 +271,6 @@ def test_an_earlier_table_without_reasons_gets_the_column_after_a_backup(tmp_pat
         assert feedback.history(opened.db)[0]["reasons"] is None
         feedback.record(opened, 1, "not_for_me", reasons=["location"])
         assert [e["reasons"] for e in feedback.history(opened.db)] == [None, "location"]
-    assert list((tmp_path / "backups").glob("jobs-pre-feedback-reasons-*.sqlite3"))
 
 
 def test_reasons_and_note_come_from_the_card_and_show_in_the_report(env):  # noqa: F811

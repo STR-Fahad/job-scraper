@@ -35,6 +35,7 @@ from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
 from .http import HttpClient, Probe
+from .locking import one_at_a_time
 
 logger = logging.getLogger(__name__)
 
@@ -336,45 +337,23 @@ def _candidates(
     return fresh, recent, skipped
 
 
-def _backup(store) -> str:
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if not path:
-        return ""
-    folder = Path(path).parent / "backups"
-    folder.mkdir(exist_ok=True)
-    target = (
-        folder / f"{Path(path).stem}-pre-linkcheck-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.sqlite3"
-    )
-    with closing(sqlite3.connect(target)) as copy:
-        store.db.backup(copy)
-        if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise ValueError("Link-check backup failed integrity check")
-    return str(target)
-
-
-BACKUPS_KEPT = 3
-
-
-def _backup_if_closing(store, items) -> str:
-    """Back up only when a source is about to close; keep the newest few link-check backups."""
-    if not any(item["closes"] for item in items):
-        return ""
-    target = _backup(store)
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if path:
-        stem = f"{Path(path).stem}-pre-linkcheck-"
-        old = sorted((Path(path).parent / "backups").glob(f"{stem}*.sqlite3"))
-        for stale in old[:-BACKUPS_KEPT]:
-            stale.unlink(missing_ok=True)
-    return target
-
-
 def _write(store, results, now) -> int:
     """Record every result as a lifecycle event and close the sources that earned it."""
     closed = 0
-    with store.db:
+    with store.write():
         for item in results:
             key, check = item["key"], item["check"]
+            current = store.db.execute(
+                "SELECT job_id, lifecycle_state FROM job_sources "
+                "WHERE source=? AND board=? AND source_id=?",
+                key,
+            ).fetchone()
+            if current is None:
+                continue
+            # A collection may have moved or closed it while the pages were being fetched.
+            item = {**item, "job_id": current["job_id"], "state": current["lifecycle_state"]}
+            if item["state"] not in {"active", "unknown"}:
+                item["closes"] = None
             stamp = item.get("at", now).isoformat()
             evidence = {
                 "kind": "link_check",
@@ -413,6 +392,7 @@ def _write(store, results, now) -> int:
     return closed
 
 
+@one_at_a_time("linkcheck")
 def check_links(
     settings,
     *,
@@ -428,7 +408,7 @@ def check_links(
     progress=None,
     unconfirmed_days=None,
 ) -> dict:
-    """Check active job sources and report. Writes only with apply=True (after a backup).
+    """Check active job sources and report. Writes only with apply=True.
 
     `progress(done, total)`, when given, is called before each link and once at the end."""
     from .dashboard.data import connect_readonly
@@ -484,7 +464,7 @@ def check_links(
     finally:
         if owned is not None:
             owned.close()
-    backup, closed_written = "", 0
+    closed_written = 0
     if apply and results:
         factory = store_factory or Store
         for attempt in range(60):  # another program (a collection run) may hold the writer lock
@@ -496,7 +476,6 @@ def check_links(
                     raise
                 time.sleep(2)
         with store:
-            backup = _backup_if_closing(store, results)
             closed_written = _write(store, results, now)
     return _report(
         results,
@@ -505,13 +484,12 @@ def check_links(
         skipped_recent,
         skipped_ineligible,
         limit,
-        backup,
         closed_written,
     )
 
 
 def _report(
-    results, apply, total, skipped_recent, skipped_ineligible, limit, backup, closed_written
+    results, apply, total, skipped_recent, skipped_ineligible, limit, closed_written
 ) -> dict:
     by_source = {}
     removed, unknown = [], Counter()
@@ -562,7 +540,6 @@ def _report(
         "removed": removed,
         "unknown_reasons": dict(unknown),
         "closed_written": closed_written,
-        "backup": backup,
     }
 
 
@@ -601,8 +578,6 @@ def render(report) -> str:
                 f"{reason} x{count}" for reason, count in sorted(report["unknown_reasons"].items())
             ),
         ]
-    if report["backup"]:
-        lines.append(f"Backup: {report['backup']}")
     if report["mode"] == "dry-run":
         lines.append("Dry run: nothing was written. Add --apply to record the results.")
     return "\n".join(lines)
@@ -750,6 +725,7 @@ def read_results(paths) -> tuple[list[dict], int]:
     return out, rejected
 
 
+@one_at_a_time("linkcheck")
 def import_results(settings, paths, *, apply=False, store_factory=None, now=None) -> dict:
     """Record cloud results here and close sources that earned it (dry run unless apply)."""
     from .dashboard.data import connect_readonly
@@ -811,7 +787,6 @@ def import_results(settings, paths, *, apply=False, store_factory=None, now=None
             if closes:
                 summary["closed" if apply else "would_close"] += 1
                 closed_keys.add(key)
-    backup = ""
     if apply and items:
         factory = store_factory or Store
         for attempt in range(60):
@@ -823,14 +798,12 @@ def import_results(settings, paths, *, apply=False, store_factory=None, now=None
                     raise
                 time.sleep(2)
         with store:
-            backup = _backup_if_closing(store, items)
             _write(store, items, now)
     return {
         "mode": "apply" if apply else "dry-run",
         "invalid_files_or_entries": rejected,
         "recorded": len(items),
         "summary": dict(summary),
-        "backup": backup,
     }
 
 
@@ -846,8 +819,6 @@ def render_import(report) -> str:
         f"not in this database, {s.get('not_open', 0)} already closed; "
         f"{report['invalid_files_or_entries']} invalid entries or files.",
     ]
-    if report["backup"]:
-        lines.append(f"Backup: {report['backup']}")
     if report["mode"] == "dry-run":
         lines.append("Dry run: nothing was written. Add --apply to record the results.")
     return "\n".join(lines)

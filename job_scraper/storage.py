@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,7 @@ from . import tracking
 from .locking import WriterLock
 from .migrations import migrate_v2
 from .models import Job
-from .normalization import keep_known_footer
+from .normalization import keep_known_footer, keep_visa_mark
 
 # Sources whose feed lists every open job of one company. Only there does "missing" mean "closed".
 FULL_LIST_SOURCES = frozenset({"greenhouse", "ashby", "lever"})
@@ -75,22 +76,58 @@ class UpsertResult:
     expired: bool = False
 
 
+BUSY_SECONDS = 60  # how long a save waits for another program's transaction
+SETUP_SECONDS = 120  # how long opening waits for another program's setup or migration
+
+
 class Store:
+    """One connection. Several programs may hold a Store at once; their saves take turns."""
+
     def __init__(self, path: Path | str):
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.lock = WriterLock(path)
-        self.lock.__enter__()
+        self.path = path
+        self._reading = False
         try:
-            self._open(path)
+            with WriterLock(path, wait=SETUP_SECONDS):
+                self._open(path)
         except BaseException:
             if hasattr(self, "db"):
                 self.db.close()
-            self.lock.__exit__()
             raise
 
+    @contextmanager
+    def write(self):
+        """Read and then save as one step: take SQLite's write lock before reading."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            yield
+
+    @contextmanager
+    def snapshot(self):
+        """Several reads that see the same data, while other programs keep saving."""
+        if self.db.in_transaction:
+            yield
+            return
+        from . import matching, processing
+
+        self.expire_jobs()
+        processing.ensure_schema(self)  # creating a table is not possible inside the read
+        matching.ensure_schema(self)
+        self._reading = True
+        self.db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self._reading = False
+            self.db.commit()
+
+    def task(self, name: str, wait: float = 0.0) -> WriterLock:
+        """Keep a second run of the same task out for as long as this one works."""
+        return WriterLock(self.path, name, wait)
+
     def _open(self, path):
-        self.db = sqlite3.connect(path, timeout=30)
+        self.db = sqlite3.connect(path, timeout=BUSY_SECONDS)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -101,7 +138,7 @@ class Store:
         if version == 0:
             self.db.executescript(SCHEMA)
         if version < 2:
-            migrate_v2(self.db, path)
+            migrate_v2(self.db)
             with self.db:
                 for row in self.db.execute("SELECT id FROM jobs").fetchall():
                     self._refresh_job(row[0])
@@ -112,7 +149,6 @@ class Store:
 
     def __exit__(self, *args):
         self.db.close()
-        self.lock.__exit__(*args)
 
     def claim_run(self, source: str, board: str, cooldown: float, now=None) -> bool:
         """Persist attempt reservation so repeated CLI runs respect feed cooldowns."""
@@ -157,6 +193,7 @@ class Store:
                 after = json.loads(payload)
                 if job.source == "arbeitnow":
                     keep_known_footer(before, after)
+                    keep_visa_mark(before, after)
                     payload = json.dumps(after, ensure_ascii=False, separators=(",", ":"))
                 before.pop("response_metadata", None)
                 after.pop("response_metadata", None)
@@ -268,7 +305,7 @@ class Store:
     def finish_scan(self, scan_id, stats, *, now=None, empty_confirmation_seconds=3600):
         stamp = time.time() if now is None else now
         checked = datetime.fromtimestamp(stamp, UTC).isoformat()
-        with self.db:
+        with self.write():
             scan = self.db.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
             complete = not (stats.errors or stats.invalid or stats.truncated or stats.skipped)
             stats.exhaustive = complete
@@ -366,6 +403,8 @@ class Store:
         return len(rows)
 
     def expire_jobs(self, now=None):
+        if self._reading:  # inside `snapshot`: done on entry, and no saving from here
+            return 0
         checked = (now or datetime.now(UTC)).isoformat()
         due = self.db.execute(
             "SELECT source,board,source_id,lifecycle_state FROM job_sources WHERE lifecycle_state IN ('active','unknown') AND julianday(json_extract(payload,'$.expires_at')) <= julianday(?)",
@@ -374,7 +413,12 @@ class Store:
         if not due:  # the usual case: nothing to expire, so skip the writes and the extra scans
             self.db.commit()  # as before, finish any transaction the caller left open
             return 0
-        with self.db:
+        self.db.commit()
+        with self.write():
+            due = self.db.execute(
+                "SELECT source,board,source_id,lifecycle_state FROM job_sources WHERE lifecycle_state IN ('active','unknown') AND julianday(json_extract(payload,'$.expires_at')) <= julianday(?)",
+                (checked,),
+            ).fetchall()  # again: another program may have expired some meanwhile
             for row in due:
                 self._event(
                     tuple(row[:3]), row[3], "expired", checked, {"reason": "explicit_expiry"}

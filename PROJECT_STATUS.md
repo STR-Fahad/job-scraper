@@ -2,6 +2,84 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-10 — Faster judging export; waiting jobs sent to the cloud judges (uncommitted)
+
+`judgecloud.export_batch` now reads inside one `Store.snapshot()`: the expired-job scan ran four times per job (about 6.4 s per job, 0.24 s without it, identical output on three jobs). Full pytest 1305 passed, Ruff check clean (format checked on the two changed files), pip check and git whitespace check clean. About 1,287 waiting jobs exported in batches of 100 by the one-off `work/export_batches.py` (git-ignored) and both cloud judge routines re-enabled; verdicts are saved when the dashboard starts. Known limit: a push can collide with a judge's push; the one-off script retries, `judging-export` itself does not push.
+
+## 2026-12-09 — One weekly backup replaces all other backups (uncommitted)
+
+User decision. Removed the built-in backups before migrations, new tables, the first judge import and link-check closures, and the written back-up-first rules. A Windows scheduled task runs `scripts/weekly_backup.py` every Sunday 12:00, replacing `data/backups/weekly-backup.sqlite3`; the first run succeeded. The old `jobs-*` backups (about 34 GB) were deleted at the user's request. Full pytest 1292 passed, Ruff check and format and pip check clean. Limit: the one copy is on the same disk and can be up to a week old.
+
+## 2026-12-09 — Worldwide wording, sub-headings, look-back years (`pakistan-0-3-v3.18`); 24 jobs re-judged (uncommitted)
+
+| Item | Result |
+|---|---|
+| Change | On job-site sources, "we hire globally / welcome applications globally / work from anywhere in the world" sends a country-field block to a judge (`screening.worldwide_hiring`); sub-heading lines ("Web Fundamentals:") are not mandatory items in `decision._policy`; "3 years within the past 5 years" no longer reads 5 |
+| Checks | Full pytest 1293 passed, Ruff check and format, pip check clean |
+| Database | Backup `jobs-pre-screening-v318-*`; all jobs reprocessed; 41 Ineligible to Unverified, 1,163 current verdicts before and after |
+| Re-judging | 24 flagged jobs sent to the cloud judges (judging repo `cdce065`), one manual run of A and B with schedules still disabled; 24 saved: 0 Eligible, 13 Unverified, 11 Ineligible |
+| List | `work/flagged-jobs-2026-12-09.csv` (git-ignored): 511 flagged jobs with groups and before/after results; the other judgeable 114 not yet sent |
+| Found, not fixed | Interview steps and application instructions inside a requirements block are forced to `req` and counted by the poor-fit rule (e.g. Senseon #28665: 4 of 22, really 4 of 7); up to about 70 open verdicts affected. Counterpart passes Module 2 because a "Work from Anywhere" perk cancels the US field; Xayn's CTO biography still counts. `judging-export` can reuse existing chunk names |
+
+## 2026-12-09 — Misread rejections fixed (`pakistan-0-3-v3.20`, uncommitted)
+
+Found by auditing the 2,814 rejected jobs that would otherwise have been judged (warning-sign searches plus reading samples; not every job). Fixed: a company board that says "We hire globally" is no longer rejected by its own region label (Supabase, 22 jobs; the judge rules already say the same); a person's biography is not a requirement; "Preferably 5+ years" and "Around 5 years" are not strict; "In lieu of a degree, 5+ years" is not asked of the candidate; a wrongly decoded dash ("3â\x80\x935") no longer reads as 5; an office rule for employees in office locations or named cities does not reject; "students or graduates" is not students-only; "Anywhere, USA" means inside the USA. Checks: full pytest 1304 passed, Ruff check and format, pip check, git whitespace check clean. Database reprocessed (38,222 jobs, integrity ok): 45 Ineligible to Unverified (37 open), nothing the other way; judging queue 1,269 to 1,287; two judged jobs (#5191, #5199) have outdated verdicts. Known limits: pattern based; "work from anywhere" perks beside one country are still rejected; hybrid rules for some employees are matched by a few wordings only.
+
+## 2026-12-09 — Required experience limit raised to 4 years (`pakistan-0-3-v3.19`, uncommitted)
+
+The user's choice. `screening.MAX_REQUIRED_YEARS = 4`: a required minimum over 4 years blocks. Full pytest 1293 passed, Ruff check and format, pip check, git whitespace check clean. Backup `jobs-pre-screening-v319-*`; 38,222 jobs reprocessed; integrity ok; 568 Ineligible to Unverified (456 open, 100 entered the judging queue), nothing else changed. Not changed: the judge rules and Module 3 still treat a total-experience minimum 12+ months above the approved 15 months as Ineligible. No judging run.
+
+## 2026-12-08 — Module 2 experience reader fixed (`pakistan-0-3-v3.17`, uncommitted)
+
+| Item | Result |
+|---|---|
+| Change | Company history, biographies, benefit schedules and ages are not requirements (shared `yearlines.py`, used by Module 2 and the judge checker); a line opening with the years counts without a keyword; a bracketed aside no longer makes the years optional (a bare "(preferred)" still does) |
+| Checks | Full pytest 1276 passed, Ruff check and format, pip check, git whitespace check clean |
+| Database | Backup `jobs-pre-screening-v317-*`; 38,222 jobs reprocessed; integrity ok. Against v3.16: 295 Unverified to Ineligible, 45 Ineligible to Unverified. 26 saved verdicts no longer current (all were final Ineligible; none answered or applied to) |
+| Limits | Pattern based; some company lines still count (for example a "PhD-level ... within the next 10 years" line). No re-judging done |
+
+## 2026-12-08 — Judge can dismiss non-requirement year lines; Global location lines; relocation refusals (uncommitted)
+
+| Item | Result |
+|---|---|
+| Change | `not_a_requirement` verdict flag with a strict guard (`judge.py`, rules in `judgecloud.py` and `work/judgments/JUDGING_RULES.md`); "Location: Global" override and more relocation refusals (`screening.py`, `pakistan-0-3-v3.16`); tests in `tests/test_dismissed_years.py` |
+| Checks | Full pytest 1257 passed, Ruff check and format clean; `pip check` clean before the last pattern edits |
+| Real data | Guard allows dismissal on about 109 of 17,000 stored year lines (read by hand during tightening). Measured effect of the location edits: 32 Ineligible to Unverified, 30 relocation "No" postings back to blocked |
+| End to end (database copy) | #22640, #20175, #15644 with their bad lines dismissed import as Unverified |
+| Database | Backup `jobs-pre-screening-v313-*` (taken after a concurrent collection had already screened with an early draft); all 38,222 jobs reprocessed; 1,163 current verdicts before and after, none lost or changed |
+| Not done | No re-judging or export. Module 2's own company-history misreads are unchanged. The running dashboard must be restarted before it imports verdicts using the new flag |
+
+## 2026-12-08 — New sources and parallel collection (uncommitted; full pytest 1209 passed, Ruff clean)
+
+Added the `remotejobs` collector (RemoteJobs.org API, software categories) and boards Careem, Motive, Educative, Metabase and Mercor; Canonical disabled at the user's request (slow). `collect` now runs 4 workers: two on Greenhouse boards (one extra request per job), two on other sources, never two of those on one source (`runner.WORKERS`, `SLOW_SOURCE`). Each worker paces itself, so Greenhouse gets two paced streams. Greenhouse pay ranges are still fetched for every job (not changed, user's choice).
+
+## 2026-12-08 — Arbeitnow visa sponsorship list; company and remotejobs.org search (uncommitted; full pytest 1202 passed, Ruff clean)
+
+`visa_sponsorship = true` on the Arbeitnow source also reads `?visa_sponsorship=true` and records `restrictions.visaSponsorship` (kept once seen); Module 2 and the judge treat it like a sponsorship offer unless the text refuses. Module 2 version unchanged (unmarked jobs behave as before). Live check of 2 pages of each list: 672 jobs, 468 marked, 0 errors; nothing saved, no collection run yet. Read-only search (ignored `work/profile-search-2026-12-08.md`, not judged): 83 company boards, 5,630 jobs, 44 new shortlisted; remotejobs.org 4,303 listings in four categories, 91 new shortlisted. remotejobs.org terms: free API without a key, 200 requests/hour, visible link back. No boards or remotejobs.org collector added.
+
+## 2026-12-08 — Title-filter audit and source research (read-only; nothing added to the collectors)
+
+| Item | Result |
+|---|---|
+| Title filter, before the keyword change | Open jobs not ruled out by Module 2 (copies, senior titles, non-English excluded): 1,122 passed, 1,024 dropped. Judges called 311 of 1,689 engineer/developer/programmer titles and 207 of 337 other-keyword titles not software engineering. Few real drops found (search by technical words only) |
+| Suggested, not decided | Excluding sales, marketing, recruiter, lawyer, accountant, video editor and AI evaluator/trainer titles (keeping coding ones) |
+| Motive (`greenhouse/gomotive`) | 182 jobs, 39 in Pakistan, 3 non-senior technical-type titles; suggested, not added |
+| Other boards | About 35 checked by location field only; no non-senior technical role open worldwide or to Pakistan |
+| Hacker News "Who is hiring" | Oct-Dec 2026 threads: 248 / 233 / 193 posts, 14 / 17 / 9 worldwide or anywhere. No collector built: free text, few fits; only the official API would be appropriate |
+| Companies from the November thread | MixRank Junior Software Engineer (0-3 years, Python/PostgreSQL, global, $12K-24K, period not stated; listing online, openness unconfirmed). Evaboot Agentic Python Engineer (no years stated, worldwide, $60-120K; form not readable). ALBERT new graduates (website did not load; unverified). None is in the database |
+
+## 2026-12-08 — Enveritas board enabled (local database setting; no code change)
+
+`sources enable --source greenhouse --board enveritas`, then that board alone was collected (4 new jobs, 0 errors) and `process` ran (87 processed, 26,831 unchanged); integrity ok. #27012 Backend Software Engineer (Python/Postgres, remote/global) is Module 2 Ineligible (asks seven years); #27013 Junior Data Analyst is Unverified but its text limits it to Latin America; the other two are senior titles. Nothing was judged.
+
+## 2026-12-08 — Several programs can use the database at once (uncommitted; full pytest 1194 passed, Ruff and pip check clean, on a tree that also holds the title-keyword change)
+
+The database file lock now covers only opening (setup and migration); SQLite makes saves take turns (60 s wait). Task locks refuse a second collect, `process` or saving link check; judging export/import waits its turn. Module 2 saves in batches of 100 with a 0.15 s gap, so an interrupted run keeps finished batches. Tried on a copy of the database: reprocessing all 26,914 jobs, three dashboard builds and a small save every 0.5 s ran together, longest save wait 2.1 s, no errors, integrity ok (without the gap the small saver failed with `database is locked`). Not run: a real collection alongside a judging import on the live database.
+
+## 2026-12-08 — More job-title keywords (uncommitted; full pytest 1194 passed, Ruff check and format, pip check clean; `git diff --check` only line-ending warnings)
+
+`matching.ENGINEERING_TITLE` also accepts java, javascript, typescript, react, node.js, golang, ruby, php, django, fullstack, swe, dev (not "business/biz dev") and coding (not "medical/clinical coding"). QA, systems administrator and technical support were left out at the user's choice; "go" would match Go-To-Market titles. On stored open jobs not ruled out by Module 2 (copies excluded), 26 more pass the title filter, 3 of them English and not senior (#7452 Java Graduate program, #17562 ServiceNow Dev & BA, #21436 Super SWE). Not run: `judging-plan`, judging, a dashboard restart. The working tree also holds other uncommitted changes that predate this one.
+
 ## 2026-12-07 — Relocation / visa sponsorship exception (code commit `a5e19b6`, tag `relocation-exception-gemini-removal`; full pytest 1172 passed, Ruff, pip check and git whitespace check clean)
 
 The user would relocate for a sponsored job. `screening.relocation_offer` (Module 2 `pakistan-0-3-v3.12`) turns a country or remote-only block into UNVERIFIED when the posting offers visa sponsorship or relocation help; a refusal cancels it. The judge rules and a dashboard chip say the same. All jobs were reprocessed (backup `jobs-pre-relocation-*`): 127 unblocked, 78 software, no verdict lost. Known limit: bounded English wording; the dashboard has not been restarted on this code.

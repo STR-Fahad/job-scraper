@@ -117,7 +117,7 @@ def test_a_judged_aggregator_copy_beats_an_unjudged_aggregator_copy(tmp_path):
     assert found == {first: second}
 
 
-def test_apply_rewrites_the_table_after_a_backup_and_is_repeatable(tmp_path):
+def test_apply_rewrites_the_table_and_is_repeatable(tmp_path):
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as store:
         board = add(store, "greenhouse", "g1")
@@ -126,7 +126,6 @@ def test_apply_rewrites_the_table_after_a_backup_and_is_repeatable(tmp_path):
         assert dry["applied"] is False and duplicates.read_links(store.db) == {}
         done = duplicates.link_duplicates(store, apply=True)
         assert done["linked"] == 1 and duplicates.read_links(store.db) == {copy: board}
-        assert list((tmp_path / "backups").glob("*-pre-duplicates-*.sqlite3"))
         again = duplicates.link_duplicates(store, apply=True)
         assert again["linked"] == 1 and duplicates.read_links(store.db) == {copy: board}
         # both job rows are still there: a copy is linked, not merged

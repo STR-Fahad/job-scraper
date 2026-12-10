@@ -102,6 +102,7 @@ PROFILE_GAP_TITLE = re.compile(
 LOCATION_OPEN = re.compile(
     r"location|office|language|visa|citizen|residen|apac|emea|relocat|region", re.I
 )
+BARE_LABEL = re.compile(r"^[^.!?:]{2,60}:$")
 SEMANTICS = (
     "Final Module 3 suitability for applying, from the current assessment. It is not "
     "employer-confirmed hiring eligibility in Pakistan; Module 2 status is shown separately."
@@ -220,7 +221,12 @@ def _policy(row: dict, judgment: dict, score_status: str, why: str) -> dict | No
         )
     requirements = row.get("judgment_requirements") or []
     mandatory = [
-        v for v in requirements if "req" in v["kinds"] and v["verdict"] != "not_applicable"
+        v
+        for v in requirements
+        if "req" in v["kinds"]
+        and v["verdict"] != "not_applicable"
+        # A sub-heading such as "Web Fundamentals:" is not a requirement of its own.
+        and not BARE_LABEL.match((v.get("job_quote") or "").strip())
     ]
     supported = sum(v["verdict"] in {"met", "partial"} for v in mandatory)
     unmet = any(

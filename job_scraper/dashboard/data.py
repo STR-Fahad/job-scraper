@@ -134,7 +134,7 @@ def build_snapshot(path, config) -> Snapshot:
         mark = signature(probe)
     finally:
         probe.close()
-    with Store(path) as store:
+    with Store(path) as store, store.snapshot():
         links = duplicates.read_links(store.db)
         jobs = store.list_jobs(True)
         screened = {r["job_id"]: r for r in processing.inspect_results(store, include_history=True)}

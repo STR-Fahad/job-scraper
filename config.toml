@@ -21,6 +21,7 @@ source = "remotive"
 [[sources]]
 source = "arbeitnow"
 max_pages = 100
+visa_sponsorship = true  # also read Arbeitnow's visa sponsorship list (added 2026-12-08)
 interval_seconds = 2
 
 # Verified 2026-11-04 via `discover` (public Greenhouse board API, no authentication). Its jobs state
@@ -29,6 +30,7 @@ interval_seconds = 2
 [[sources]]
 source = "greenhouse"
 board = "canonical"
+enabled = false  # stopped 2026-12-08 at the user's request: slow to collect
 company = "Canonical"
 
 # Verified 2026-11-04 via `discover` (public Ashby posting API, no authentication). 69 postings, many
@@ -170,3 +172,37 @@ company = "PostHog"
 source = "ashby"
 board = "clickhouse"
 company = "ClickHouse"
+
+# Added 2026-12-08: RemoteJobs.org free public API (no key; link back; under 200 requests an hour).
+# Only software categories are read, about 90 requests a run.
+[[sources]]
+source = "remotejobs"
+max_pages = 100
+
+# Added 2026-12-08: boards found by a search against the approved profile.
+[[sources]]
+source = "greenhouse"
+board = "careem"
+company = "Careem"
+
+[[sources]]
+source = "greenhouse"
+board = "gomotive"
+company = "Motive"
+
+[[sources]]
+source = "lever"
+board = "educative"
+company = "Educative"
+page_size = 100
+
+[[sources]]
+source = "lever"
+board = "metabase"
+company = "Metabase"
+page_size = 100
+
+[[sources]]
+source = "ashby"
+board = "mercor"
+company = "Mercor"

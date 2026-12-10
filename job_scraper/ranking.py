@@ -234,6 +234,11 @@ def _assess(rows, approved, fingerprint, rules, model):
 
 def build(store, config, *, include_history=False, model=None, job_id=None) -> list[dict]:
     """One entry per relevant job in the ranking population, current or not."""
+    with store.snapshot():  # other programs may be saving while this reads
+        return _build(store, config, include_history=include_history, model=model, job_id=job_id)
+
+
+def _build(store, config, *, include_history, model, job_id) -> list[dict]:
     queue = candidates(store, include_history=include_history, job_id=job_id)
     approved = latest_profile(store, approved_only=True)
     rules = _rule_hash(config)

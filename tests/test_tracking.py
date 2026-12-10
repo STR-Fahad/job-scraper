@@ -1,5 +1,4 @@
 import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
 
 import pytest
@@ -25,7 +24,7 @@ def seeded(store, **changes):
     return store.db.execute("SELECT max(id) FROM jobs").fetchone()[0]
 
 
-def test_schema_is_additive_repeatable_and_backed_up(tmp_path):
+def test_schema_is_additive_and_repeatable(tmp_path):
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as store:
         job_id = seeded(store)
@@ -38,11 +37,6 @@ def test_schema_is_additive_repeatable_and_backed_up(tmp_path):
         assert store.db.execute("PRAGMA user_version").fetchone()[0] == 2
         assert store.db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert tracking.save_job(store, job_id, NOW)["created"] is True
-    backups = list((tmp_path / "backups").glob("jobs-pre-tracking-*.sqlite3"))
-    assert len(backups) == 1
-    with closing(sqlite3.connect(backups[0])) as old:
-        assert old.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
-        assert not tracking.has_schema(old)
 
 
 def test_saving_creates_saved_not_applied_and_is_idempotent():

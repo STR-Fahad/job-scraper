@@ -1,7 +1,6 @@
 """Blocker overrides: proposals change nothing; only an approval for the CURRENT assessment lifts."""
 
 import sqlite3
-from contextlib import closing
 
 import pytest
 from test_decision import experience, row
@@ -157,17 +156,12 @@ def test_the_table_is_append_only(store):
         store.db.execute("DELETE FROM blocker_overrides")
 
 
-def test_an_existing_database_is_backed_up_before_the_table_is_created(store, tmp_path):
+def test_the_table_is_created_once(store):
     assert not overrides.has_schema(store)
     assert overrides.history(store) == [] and overrides.latest(store) == {}
     overrides.ensure_schema(store)
-    backups = list((tmp_path / "backups").glob("jobs-pre-overrides-*.sqlite3"))
-    assert len(backups) == 1
     assert overrides.has_schema(store)
-    overrides.ensure_schema(store)  # idempotent: no second backup
-    assert len(list((tmp_path / "backups").glob("jobs-pre-overrides-*.sqlite3"))) == 1
-    with closing(sqlite3.connect(backups[0])) as saved:
-        assert saved.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    overrides.ensure_schema(store)  # idempotent
 
 
 def test_cli_override_commands(tmp_path, capsys):

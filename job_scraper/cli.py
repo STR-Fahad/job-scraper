@@ -86,7 +86,7 @@ def main(argv=None):
     jobs.add_argument("--include-history", action="store_true")
     migration = sub.add_parser("migrate", help="Back up and safely migrate the configured database")
     processing = sub.add_parser(
-        "process", help="Classify stored jobs for a Pakistan-based 0–3-year profile"
+        "process", help="Classify stored jobs for a Pakistan-based 0–4-year profile"
     )
     duplicates = sub.add_parser(
         "duplicates",

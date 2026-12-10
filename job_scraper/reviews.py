@@ -13,10 +13,7 @@ returns to the same content or the user records a new review. No evidence is fet
 checked: an evidence reference is the user's claim, not something the application verified.
 """
 
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 
 from .processing import inspect_results, snapshots
 
@@ -46,24 +43,13 @@ def has_schema(store) -> bool:
 
 
 def ensure_schema(store) -> None:
-    """Create the review table. An existing database is backed up first."""
+    """Create the review table."""
     if has_schema(store):
         return
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if path:
-        folder = Path(path).parent / "backups"
-        folder.mkdir(exist_ok=True)
-        backup = (
-            folder / f"{Path(path).stem}-pre-reviews-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.sqlite3"
-        )
-        with closing(sqlite3.connect(backup)) as target:
-            store.db.backup(target)
-            if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise ValueError("Review backup failed integrity check")
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")
         # job_id is deliberately not a foreign key: a review must survive job deduplication.
-        store.db.execute(f"""CREATE TABLE {TABLE} (
+        store.db.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
             id INTEGER PRIMARY KEY,
             job_id INTEGER NOT NULL,
             status TEXT NOT NULL
@@ -74,10 +60,12 @@ def ensure_schema(store) -> None:
             classification_fingerprint TEXT,
             reviewed_at TEXT NOT NULL,
             CHECK(status = 'unresolved' OR evidence IS NOT NULL))""")
-        store.db.execute(f"CREATE INDEX eligibility_reviews_job ON {TABLE}(job_id, id)")
+        store.db.execute(
+            f"CREATE INDEX IF NOT EXISTS eligibility_reviews_job ON {TABLE}(job_id, id)"
+        )
         for action in ("UPDATE", "DELETE"):
             store.db.execute(
-                f"CREATE TRIGGER eligibility_reviews_no_{action.lower()} "
+                f"CREATE TRIGGER IF NOT EXISTS eligibility_reviews_no_{action.lower()} "
                 f"BEFORE {action} ON {TABLE} BEGIN "
                 "SELECT RAISE(ABORT, 'eligibility reviews are append-only'); END"
             )

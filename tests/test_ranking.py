@@ -7,7 +7,6 @@ without any API client, collector or network access.
 
 import json
 import sqlite3
-from contextlib import closing
 
 import pytest
 
@@ -639,21 +638,13 @@ def test_unsupported_country_claim_never_becomes_module2_eligibility(store):
     assert row["manual_review"]["evidence"] is None
 
 
-def test_review_schema_is_created_with_a_verified_backup(tmp_path):
+def test_review_schema_is_created_on_first_review(tmp_path):
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as opened:
         ids = _seed(opened, [_job("one")])
         assert reviews.history(opened) == [] and not reviews.has_schema(opened)
         reviews.add_review(opened, ids["one"], "unresolved", "Needs a look")
         assert reviews.has_schema(opened)
-    backups = list((tmp_path / "backups").glob("jobs-pre-reviews-*.sqlite3"))
-    assert len(backups) == 1
-    with closing(sqlite3.connect(backups[0])) as copy:
-        assert copy.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert not copy.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='eligibility_reviews'"
-        ).fetchone()
-        assert copy.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
 
 
 def _config(tmp_path):

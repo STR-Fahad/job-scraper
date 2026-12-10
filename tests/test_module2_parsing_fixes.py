@@ -78,10 +78,10 @@ def minima(description):
             [(7, False)],
         ),
         ("[3+] years as a Backend Engineer with Node.js and TypeScript.", "ELIGIBLE", [(3, False)]),
-        ("[4+] years of software development experience.", "INELIGIBLE", [(4, False)]),
+        ("[4+] years of software development experience.", "ELIGIBLE", [(4, False)]),
         ("(5+) years of experience in software development.", "INELIGIBLE", [(5, False)]),
         ("Five (5) years of software development experience.", "INELIGIBLE", [(5, False)]),
-        ("Four to seven years of relevant experience.", "INELIGIBLE", [(4, False)]),
+        ("Four to seven years of relevant experience.", "ELIGIBLE", [(4, False)]),
         ("Three to six years of software engineering experience.", "ELIGIBLE", [(3, False)]),
         (
             "At least three years of hands-on experience in software development.",

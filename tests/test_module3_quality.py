@@ -60,6 +60,9 @@ def test_versions():
         "Process Engineer Halbleiter 100% (a)",
         "Instruments Manufacturing Engineer",
         "Sales Engineer",
+        "Business Dev Representative",
+        "Medical Coding Specialist",
+        "Go-To-Market Analyst",
     ],
 )
 def test_non_engineering_and_non_software_titles_are_not_relevant_even_if_the_text_says_build(
@@ -79,6 +82,19 @@ def test_non_engineering_and_non_software_titles_are_not_relevant_even_if_the_te
         "Junior Software Engineer",
         "Machine Learning Engineer",
         "AI Platform Developer",
+        "Tech Academy: Java Graduate program",
+        "JavaScript Specialist",
+        "TypeScript Associate",
+        "React Associate",
+        "Node.js Specialist",
+        "Golang Associate",
+        "Ruby Specialist",
+        "PHP Specialist",
+        "Django Associate",
+        "Fullstack Specialist",
+        "Super SWE",
+        "ServiceNow Dev & BA",
+        "Coding Specialist",
     ],
 )
 def test_software_engineering_titles_remain_relevant(title):

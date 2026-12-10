@@ -14,10 +14,7 @@ assessment is never silently overruled by an old approval.
 """
 
 import re
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 
 TABLE = "blocker_overrides"
 MAX_TEXT = 2000
@@ -35,23 +32,13 @@ def has_schema(store) -> bool:
 
 
 def ensure_schema(store) -> None:
-    """Create the table. An existing database is backed up and integrity-checked first."""
+    """Create the table."""
     if has_schema(store):
         return
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if path:
-        folder = Path(path).parent / "backups"
-        folder.mkdir(exist_ok=True)
-        stamp = f"{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
-        backup = folder / f"{Path(path).stem}-pre-overrides-{stamp}.sqlite3"
-        with closing(sqlite3.connect(backup)) as target:
-            store.db.backup(target)
-            if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise ValueError("Override backup failed integrity check")
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")
         # job_id is deliberately not a foreign key: an override must survive job deduplication.
-        store.db.execute(f"""CREATE TABLE {TABLE} (
+        store.db.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
             id INTEGER PRIMARY KEY,
             job_id INTEGER NOT NULL,
             blocker TEXT NOT NULL CHECK(blocker IN ('experience_gap','judgment_blocker')),
@@ -63,10 +50,12 @@ def ensure_schema(store) -> None:
             parent_id INTEGER,
             note TEXT,
             created_at TEXT NOT NULL)""")
-        store.db.execute(f"CREATE INDEX blocker_overrides_job ON {TABLE}(job_id, blocker, id)")
+        store.db.execute(
+            f"CREATE INDEX IF NOT EXISTS blocker_overrides_job ON {TABLE}(job_id, blocker, id)"
+        )
         for action in ("UPDATE", "DELETE"):
             store.db.execute(
-                f"CREATE TRIGGER blocker_overrides_no_{action.lower()} "
+                f"CREATE TRIGGER IF NOT EXISTS blocker_overrides_no_{action.lower()} "
                 f"BEFORE {action} ON {TABLE} BEGIN "
                 "SELECT RAISE(ABORT, 'blocker overrides are append-only'); END"
             )

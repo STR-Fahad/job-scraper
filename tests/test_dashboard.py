@@ -560,9 +560,11 @@ def test_focus_page_lists_judged_jobs_by_filter_and_hides_applied_ones(env):
     _, _, after = call(app, "GET", "/?d=UNVERIFIED")
     assert "Software Engineer, AI Coding Tasks" not in after
     _, _, applied = call(app, "GET", "/?d=APPLIED")
-    assert "Software Engineer, AI Coding Tasks" in applied and "Undo" in applied
+    assert "Software Engineer, AI Coding Tasks" in applied
+    assert "Moved forward</button>" in applied and ">Rejected</button>" in applied
+    assert "Undo</button>" not in applied
     assert "1 applied in total" in applied and "1 in the last 7 days" in applied
-    # undo moves it back to Saved, so the filter shows it again
+    # setting it back to Saved (from the details page) makes the filter show it again
     post(app, f"/jobs/{assessed}/status", {"status": "SAVED", "next": "/?d=APPLIED"})
     app.cache.wait()
     _, _, back = call(app, "GET", "/?d=UNVERIFIED")
@@ -757,3 +759,25 @@ def test_freshness_reads_the_database_and_the_link_log(env, tmp_path):
     assert info["link_sync"] == "2026-11-30T10:00:00+00:00"
     assert info["judged"] is None or isinstance(info["judged"], str)
     assert focus.freshness(app.ro(), tmp_path / "missing.log")["link_sync"] is None
+
+
+@pytest.mark.parametrize(
+    ("current", "forward", "rejected"),
+    [
+        ("APPLIED", "SCREENING", True),
+        ("SCREENING", "INTERVIEW", True),
+        ("INTERVIEW", "OFFER", True),
+        ("OFFER", None, True),
+        ("REJECTED", None, False),
+        ("WITHDRAWN", None, False),
+    ],
+)
+def test_applied_cards_offer_the_next_stage_and_rejected(current, forward, rejected):
+    from job_scraper.dashboard import focus
+
+    item = {"job_id": 1, "application": {"status": current}}
+    html = focus._action(item, "token", "/?d=APPLIED", "APPLIED")
+    assert ("Moved forward" in html) is (forward is not None)
+    if forward:
+        assert f'value="{forward}"' in html
+    assert ('value="REJECTED"' in html) is rejected

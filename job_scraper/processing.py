@@ -3,10 +3,8 @@
 import hashlib
 import json
 import logging
-import sqlite3
-from contextlib import closing
+import time
 from datetime import UTC, datetime
-from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -14,7 +12,7 @@ from .models import Job
 from .screening import CATEGORIES as CATEGORIES
 from .screening import classify
 
-VERSION = "pakistan-0-3-v3.12"  # v3.12: relocation offers
+VERSION = "pakistan-0-3-v3.20"  # v3.20: misread rejections fixed; "We hire globally"
 
 DIMENSIONS = ("category", "experience", "geography", "restrictions", "workplace")
 
@@ -75,20 +73,12 @@ def ensure_schema(store):
     ).fetchone()
     if current_exists and history_exists:
         return
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    if path:
-        folder = Path(path).parent / "backups"
-        folder.mkdir(exist_ok=True)
-        backup = (
-            folder
-            / f"{Path(path).stem}-pre-processing-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.sqlite3"
-        )
-        with closing(sqlite3.connect(backup)) as target:
-            store.db.backup(target)
-            if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise ValueError("Processing backup failed integrity check")
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")
+        if store.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='job_classification_history'"
+        ).fetchone():
+            return  # another program created it first
         store.db.execute("""CREATE TABLE IF NOT EXISTS job_classifications (
             job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
             rules_version TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -132,68 +122,86 @@ def snapshots(store, job_id=None):
         yield row[0], fingerprint, records
 
 
+BATCH = 100  # jobs saved per transaction; other programs save between batches
+# SQLite waiters retry every 0.1 s at most, so a shorter gap would starve them.
+PAUSE_SECONDS = 0.15
+
+
 def process_jobs(store):
     ensure_schema(store)
-    counts = {"processed": 0, "unchanged": 0, "ELIGIBLE": 0, "INELIGIBLE": 0, "UNVERIFIED": 0}
-    with store.db:
-        for job_id, fingerprint, records in snapshots(store):
+    with store.task("process"):
+        counts = {"processed": 0, "unchanged": 0, "ELIGIBLE": 0, "INELIGIBLE": 0, "UNVERIFIED": 0}
+        pending = []
+        for job_id, fingerprint, _ in snapshots(store):
             old = store.db.execute(
                 "SELECT * FROM job_classifications WHERE job_id=?", (job_id,)
             ).fetchone()
             if old and old["fingerprint"] == fingerprint and old["rules_version"] == VERSION:
                 counts["unchanged"] += 1
                 counts[json.loads(old["result"])["status"]] += 1
-                continue
-            active = [
-                r
-                for r in records
-                if r["lifecycle_state"] == "active" and r["payload"].get("is_listed", True)
-            ]
-            variants = []
-            for record in active or records:
-                try:
-                    result = classify(Job.model_validate(record["payload"])).model_dump()
-                except (ValidationError, ValueError, TypeError):
-                    logging.getLogger(__name__).warning(
-                        "Cannot classify legacy job %s from %s", job_id, record["source"]
-                    )
-                    result = {
-                        "status": "UNVERIFIED",
-                        "categories": [],
-                        "error": "Invalid legacy Job payload",
-                    }
-                variants.append(
-                    {
-                        "source": record["source"],
-                        "board": record["board"],
-                        "source_id": record["source_id"],
-                        **result,
-                    }
-                )
-            merged, status = merge_variants(variants)
-            result = {
-                "status": status,
-                "categories": sorted({c for v in variants for c in v["categories"]}),
-                "variants": variants,
-                "merged_decisions": merged,
-                "source_conflict": len({v["status"] for v in variants}) > 1
-                or any(item["conflict"] for item in merged.values()),
-                "profile": {
-                    "working_from": "Pakistan",
-                    "experience_years": [0, 3],
-                    "citizenship": "unknown",
-                    "foreign_work_authorization": "unknown",
-                },
-            }
-            store.db.execute(
-                """INSERT INTO job_classifications VALUES (?,?,?,?,?)
-                ON CONFLICT(job_id) DO UPDATE SET rules_version=excluded.rules_version,
-                fingerprint=excluded.fingerprint,processed_at=excluded.processed_at,result=excluded.result""",
-                (job_id, VERSION, fingerprint, datetime.now(UTC).isoformat(), json.dumps(result)),
-            )
-            counts["processed"] += 1
-            counts[status] += 1
+            else:
+                pending.append(job_id)
+        for start in range(0, len(pending), BATCH):
+            if start:
+                time.sleep(PAUSE_SECONDS)
+            with store.write():
+                for wanted in pending[start : start + BATCH]:
+                    # Read again inside the transaction: a collection may have changed or merged it.
+                    for job_id, fingerprint, records in snapshots(store, wanted):
+                        counts[_classify_job(store, job_id, fingerprint, records)] += 1
+                        counts["processed"] += 1
     return counts
+
+
+def _classify_job(store, job_id, fingerprint, records) -> str:
+    active = [
+        r
+        for r in records
+        if r["lifecycle_state"] == "active" and r["payload"].get("is_listed", True)
+    ]
+    variants = []
+    for record in active or records:
+        try:
+            result = classify(Job.model_validate(record["payload"])).model_dump()
+        except (ValidationError, ValueError, TypeError):
+            logging.getLogger(__name__).warning(
+                "Cannot classify legacy job %s from %s", job_id, record["source"]
+            )
+            result = {
+                "status": "UNVERIFIED",
+                "categories": [],
+                "error": "Invalid legacy Job payload",
+            }
+        variants.append(
+            {
+                "source": record["source"],
+                "board": record["board"],
+                "source_id": record["source_id"],
+                **result,
+            }
+        )
+    merged, status = merge_variants(variants)
+    result = {
+        "status": status,
+        "categories": sorted({c for v in variants for c in v["categories"]}),
+        "variants": variants,
+        "merged_decisions": merged,
+        "source_conflict": len({v["status"] for v in variants}) > 1
+        or any(item["conflict"] for item in merged.values()),
+        "profile": {
+            "working_from": "Pakistan",
+            "experience_years": [0, 4],
+            "citizenship": "unknown",
+            "foreign_work_authorization": "unknown",
+        },
+    }
+    store.db.execute(
+        """INSERT INTO job_classifications VALUES (?,?,?,?,?)
+        ON CONFLICT(job_id) DO UPDATE SET rules_version=excluded.rules_version,
+        fingerprint=excluded.fingerprint,processed_at=excluded.processed_at,result=excluded.result""",
+        (job_id, VERSION, fingerprint, datetime.now(UTC).isoformat(), json.dumps(result)),
+    )
+    return status
 
 
 def inspect_results(store, *, status=None, category=None, job_id=None, include_history=False):

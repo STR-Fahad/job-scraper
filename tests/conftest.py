@@ -170,6 +170,21 @@ ROWS = {
         "pubDate": "Tue, 24 Nov 2026 15:28:47 GMT",
         "author": "Acme",
     },
+    "remotejobs": {
+        "id": "26ef7014-b0a8-48f5-a516-a7155182cf43",
+        "title": "Engineer",
+        "description": "<p>Full description</p>",
+        "url": "https://remotejobs.org/remote-jobs/engineer-acme",
+        "apply_url": "https://remotejobs.org/remote-jobs/engineer-acme",
+        "company": {"name": "Acme"},
+        "location": "Anywhere in the World",
+        "employment_types": ["FULL_TIME"],
+        "salary_min": 80000,
+        "salary_max": 120000,
+        "salary_currency": "USD",
+        "salary_period": "year",
+        "posted_at": "2026-12-08T12:27:29+00:00",
+    },
 }
 
 

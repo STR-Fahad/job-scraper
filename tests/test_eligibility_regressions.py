@@ -2,7 +2,6 @@
 
 import json
 import sqlite3
-from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -219,10 +218,6 @@ def test_history_upgrade_preserves_existing_result_and_merge(tmp_path):
         )
         assert store.db.execute("SELECT count(*) FROM job_classifications").fetchone()[0] == 1
         assert not store.db.execute("PRAGMA foreign_key_check").fetchall()
-    backups = list((tmp_path / "backups").glob("*-pre-processing-*.sqlite3"))
-    assert len(backups) == 1
-    with closing(sqlite3.connect(backups[0])) as db:
-        assert tuple(db.execute("SELECT * FROM job_classifications").fetchone()) == old
 
 
 @pytest.mark.parametrize(

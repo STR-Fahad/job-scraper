@@ -158,7 +158,7 @@ Entries are append-only
 (database triggers reject UPDATE and DELETE); the newest entry is the current view and
 older ones stay in `review show`. A review never edits Module 2 classifications, their
 history or assessments, and never turns a job ELIGIBLE. The review table is created on the
-first `review add`, after a verified backup in `data/backups/`.
+first `review add`.
 
 Each review stores a fingerprint of the job's source records (content and lifecycle) at
 review time. If the job no longer matches it, the review is **outdated**: every command shows
@@ -350,17 +350,17 @@ pretend to be a new network check.
 ## Storage, migration and single-writer safety
 
 Schema version 2 preserves `jobs`, `job_sources`, URL aliases and prior statistics.
-Each existing v1 database is backed up with SQLite's backup API before transactional
+Each existing v1 database is changed with transactional
 DDL, then re-normalized from retained source payloads. Malformed legacy payloads
-are preserved, not dropped. Backups go beside the database under `backups/`.
+are preserved, not dropped.
 Unknown newer schemas are rejected. You can migrate explicitly:
 
 ```powershell
 .\.venv\Scripts\python.exe -m job_scraper migrate
 ```
 
-The original database also has a separate pre-hardening backup in `data/backups`.
-Keep backups until you are satisfied. SQLite integrity and foreign-key checks are
+The only backup is the weekly one: `scripts/weekly_backup.py` replaces
+`data/backups/weekly-backup.sqlite3` (run weekly by a Windows scheduled task). SQLite integrity and foreign-key checks are
 part of validation. WAL and busy timeouts remain enabled.
 
 All `Store` users acquire an OS-level lock next to the database. A concurrent writer
@@ -486,8 +486,7 @@ generic or unfamiliar titles remain unverified. These rules do not comprehend
 every possible sentence or country/region name. Human review remains necessary.
 
 Classifications live in the additive `job_classifications` table, separate from
-job/source payloads. Its creation first makes an integrity-checked SQLite backup
-in the database's `backups` folder. It leaves collection schema version 2 intact
+job/source payloads. It leaves collection schema version 2 intact
 and reuses the existing database writer lock. Results include rules version
 `pakistan-0-3-v3.9`; changing rules requires bumping that version. Content or lifecycle
 changes invalidate saved results, which appear as UNVERIFIED until `process`
@@ -497,7 +496,7 @@ When sources disagree, a definite exclusion outranks another source's missing
 evidence for that same dimension. Opposing positive and negative claims remain
 UNVERIFIED. Each source's quote and identity remain in `variants`, and the
 combined decision appears in `merged_decisions`.
-The additive `job_classification_history` migration backs up the database and
+The additive `job_classification_history` migration
 copies every existing classification unchanged before new rules run. SQLite
 triggers append each new/revised result; unchanged runs add nothing. Historical
 snapshots survive job deduplication and retain source identities in their JSON.
@@ -532,4 +531,4 @@ Application statuses (your own tracking, independent of the job's source state):
 
 A score is never shown without its confidence, coverage and ceiling. "Not assessed" is not a score of 0, a stale assessment is labelled stale, and a low-confidence result is evidence-limited, not a rejection and not an eligibility decision. The dashboard never triggers a paid assessment; it shows the CLI command (`match analyze --live --job-id ID --limit 1`) for you to run deliberately.
 
-Database: Module 4 adds `job_applications`, `job_application_history` and `app_tracking_meta` (additive; created on first start, after an automatic backup in `data/backups`). Code: `job_scraper/tracking.py` (tracking service), `job_scraper/dashboard/{data,render,app}.py` (read model, HTML, local WSGI server on `wsgiref`). Tests: `tests/test_tracking.py`, `tests/test_dashboard.py`.
+Database: Module 4 adds `job_applications`, `job_application_history` and `app_tracking_meta` (additive; created on first start). Code: `job_scraper/tracking.py` (tracking service), `job_scraper/dashboard/{data,render,app}.py` (read model, HTML, local WSGI server on `wsgiref`). Tests: `tests/test_tracking.py`, `tests/test_dashboard.py`.

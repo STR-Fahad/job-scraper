@@ -1,4 +1,4 @@
-"""Evidence-based screening rules for a Pakistan-based, 0–3-year target profile.
+"""Evidence-based screening rules for a Pakistan-based, 0–4-year target profile.
 
 English rules are deliberately bounded. Unrecognized wording remains unknown;
 country eligibility never establishes citizenship or employment authorization.
@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from .countries import location_country, territory
 from .models import Job
+from .yearlines import states_candidate_requirement
 
 Status = Literal["ELIGIBLE", "INELIGIBLE", "UNVERIFIED"]
 CATEGORIES = {
@@ -106,10 +107,18 @@ PROHIBITED_PK = re.compile(
 )
 
 
+def within_country(label: str) -> str:
+    """ "Anywhere, USA" is anywhere inside that country, not anywhere in the world."""
+    found = re.fullmatch(r"\s*anywhere\s*,\s*(.+?)\s*", label, re.I)
+    return found[1] if found and territory(found[1]) == "INELIGIBLE" else label
+
+
 def candidate_territory(value):
     quote = json.dumps(value, ensure_ascii=False)
     if re.search(r"\b(?:except|excluding|only if|subject to)\b", quote, re.I):
         return "UNVERIFIED"
+    if isinstance(value, str):
+        value = within_country(value)
     if isinstance(value, str) and territory(value) != "UNVERIFIED":
         return territory(value)
     labels = value if isinstance(value, list) else re.split(r"[,;/]|\band\b", str(value))
@@ -225,6 +234,7 @@ def home_based_regions(job) -> list[str]:
         if HOME_BASED.search(value) or REMOTE_REGION.search(value) or REMOTE_IN_LIST.search(value):
             continue
         text = BARE_LOCATION_SUFFIX.sub("", value.strip(" ."))
+        text = within_country(text)
         labels = [x.strip(" .") for x in re.split(r",|;|/|\band\b|\bor\b", text) if x.strip(" .")]
         if labels and all(_known_region(label) for label in labels):
             found.extend(labels)
@@ -266,7 +276,12 @@ NO_RELOCATION_OFFER = re.compile(
     r"|\bsponsorship (?:is )?not (?:available|offered|provided|possible)"
     r"|\bwithout (?:the need for )?(?:current or future |now or in the future )?(?:visa )?sponsorship"
     r"|\b(?:no|not|cannot|can't|unable to) (?:offer |provide |support |cover )?relocation"
-    r"|\brelocation (?:is )?not (?:available|offered|provided|covered|supported)",
+    r"|\brelocation (?:is )?not (?:available|offered|provided|covered|supported)"
+    r"|\brelocation (?:support|package|assistance|allowance|help|benefits?) (?:is |are |will )?"
+    r"(?:not|n't) (?:be )?(?:available|offered|provided|covered|supported)"
+    r"|\bwithout (?:any )?(?:company[- ]sponsored |company )?relocation"
+    r"|\bnot eligible for (?:\w+ ){0,2}relocation"
+    r"|\brelocation[\w ]{0,30}[:?]\s*\**\s*(?:no|none|not)\b",
     re.I,
 )
 NEGATION = re.compile(
@@ -280,6 +295,72 @@ def relocation_offer(text: str) -> str | None:
         return None
     for clause in clauses(text):
         if RELOCATION_OFFER.search(clause) and not NEGATION.search(clause):
+            return clause[:300]
+    return None
+
+
+def sponsorship_evidence(job) -> Evidence | None:
+    """Why this job counts as offering a sponsored move: its text, or the source's own list.
+
+    A refusal in the text wins over the list."""
+    offer = relocation_offer(job.description)
+    if offer:
+        return Evidence(field="description", quote=offer, rule="relocation_offered")
+    mark = job.restrictions.get("visaSponsorship")
+    if mark and not NO_RELOCATION_OFFER.search(job.description or ""):
+        return Evidence(
+            field="restrictions.visaSponsorship", quote=str(mark), rule="relocation_offered"
+        )
+    return None
+
+
+# The posting's own "Location: Global" line. A job site's location field naming one country
+# contradicts it, so the job goes to a judge instead of being rejected.
+GLOBAL_LOCATION_LINE = re.compile(
+    r"\blocation[\s*_]*:[\s*_]*(?:(?:fully )?remote\s*[-–,(]?\s*)?(?:global(?:ly)?|worldwide|anywhere)\b"
+    r"(?!\s+(?:in|within)\s+(?!the\s+world\b))(?!\s+(?:head|hq|company|business|team|office))",
+    re.I,
+)
+SOURCE_FIELD_RULES = {"provider_location", "candidate_territory"}
+
+
+def global_location_line(text: str) -> str | None:
+    # The whole text is searched: many postings put "Location:" and its value on separate lines.
+    found = GLOBAL_LOCATION_LINE.search(text or "")
+    return found.group() if found else None
+
+
+# "We're looking for engineers worldwide", "welcome applications globally", "work from anywhere in
+# the world": said by the employer in a posting copied to a job site, whose own country field may be
+# wrong. Company boards are left alone: there the location label is the employer's own.
+WORLDWIDE_HIRING = re.compile(
+    r"\b(?:looking for|hiring|hire|seeking|welcom(?:e|es|ing))\b[^.]{0,60}?\b(?:engineers|developers|"
+    r"applications|applicants|candidates|talent|people)\b[^.]{0,20}?\b(?:worldwide|globally|"
+    r"from anywhere|around the world|from (?:any|all) countr(?:y|ies))\b"
+    r"|\bwe hire (?:globally|worldwide|from anywhere)\b"
+    r"|\bwork(?:ing)? (?:remotely |fully remotely )?from anywhere in the world\b",
+    re.I,
+)
+# A holiday perk, hiring only where the company has a presence, a duty of the role ("experience
+# hiring talent globally") or employer boilerplate ("hire and develop the best people worldwide").
+LIMITED_WORLDWIDE = re.compile(
+    r"\b(?:(?:\d+|one|two|three|four|five|six)\s+(?:\w+\s+)?(?:days?|weeks?|months?)|up to|per year|"
+    r"a year|each year|out of the year|restrictions apply|presence|legal entit\w+|where we|"
+    r"some roles|may carry|experience|develop(?:s|ing)?|for people)\b",
+    re.I,
+)
+COMPANY_BOARDS = {"greenhouse", "ashby", "lever"}
+
+
+# On a company board only the employer's flat statement counts: Supabase labels roles "Remote, AMER"
+# but says "We hire globally" (the user's choice, 2026-12-09).
+EMPLOYER_HIRES_GLOBALLY = re.compile(r"\bwe hire (?:globally|worldwide|from anywhere)\b", re.I)
+
+
+def worldwide_hiring(job) -> str | None:
+    wording = EMPLOYER_HIRES_GLOBALLY if job.source in COMPANY_BOARDS else WORLDWIDE_HIRING
+    for clause in clauses(job.description):
+        if wording.search(clause) and not LIMITED_WORLDWIDE.search(clause):
             return clause[:300]
     return None
 
@@ -374,17 +455,32 @@ def geography(job):
     states = {item.status for item in territorial}
     if "INELIGIBLE" in states and "ELIGIBLE" not in states:
         country.status = "INELIGIBLE"
-        offer = relocation_offer(job.description)
-        if offer:
+        offer = sponsorship_evidence(job)
+        everywhere = global_location_line(job.description) or worldwide_hiring(job)
+        only_source_fields = all(
+            e.rule in SOURCE_FIELD_RULES
+            for item in territorial
+            if item.status == "INELIGIBLE"
+            for e in item.evidence
+        )
+        if everywhere and only_source_fields:
+            country.status = "UNVERIFIED"
+            country.conflict = True
+            country.reason = (
+                "The posting's own text says it hires worldwide, but the job site's location field "
+                "names other countries"
+            )
+            country.evidence.append(
+                Evidence(field="description", quote=everywhere[:300], rule="posting_says_global")
+            )
+        elif offer:
             # A country or office condition can be met by moving, which the candidate accepts.
             country.status = "UNVERIFIED"
             country.reason = (
                 "The job is limited to other countries, but the posting offers visa sponsorship "
                 "or relocation help"
             )
-            country.evidence.append(
-                Evidence(field="description", quote=offer, rule="relocation_offered")
-            )
+            country.evidence.append(offer)
     return requirements(
         [country, *schedules], "Country eligibility and schedule are independent requirements"
     )
@@ -404,7 +500,8 @@ _NUMBER = r"(?:\d+(?:\.\d+)?|\b(?:" + "|".join(NUMBER_WORDS) + r")\b)"
 # seven years") and bracketed numerals ("[3+] years", "(3+) years", "five (5) years").
 YEARS = re.compile(
     r"(?:[\[(]\s*)?(?P<low>" + _NUMBER + r")(?:\s*\(\d+\))?"
-    r"\s*(?:(?:-|–|to)\s*(?P<high>" + _NUMBER + r"))?"
+    # The last two are an en dash that a source decoded wrongly.
+    r"\s*(?:(?:-|–|to|â\x80\x93|â€“)\s*(?P<high>" + _NUMBER + r"))?"
     r"(?:\s*\+|\s+plus\b)?\s*[\])]?\s*(?:or more\s+)?(?P<unit>years?|yrs?|months?)(?:['’])?\b",
     re.I,
 )
@@ -419,6 +516,7 @@ NOT_EXPERIENCE = re.compile(
 
 # "within the last three years" is a recency window, not an experience minimum.
 # "After one year", "every six months" and "the next two years" describe time spans too.
+PAST_WINDOW = re.compile(r"\bthe\s+(?:past|last|previous|preceding)\s+$", re.I)
 RECENCY_WINDOW = re.compile(
     r"\b(?:within|after|every|each|per|during)\s+(?:the\s+)?(?:(?:last|past|next|previous|coming|first)\s+)?$"
     r"|\b(?:last|past|next|previous|coming|first)\s+$|\bnot\s+$",
@@ -431,8 +529,16 @@ DEGREE_ALTERNATIVE = re.compile(
     re.I,
 )
 APPROXIMATE = re.compile(r"\b(?:around|approximately|roughly|about|circa)\s+$", re.I)
+# "Preferably 5+ years": the word directly before the number makes those years optional.
+PREFERABLY = re.compile(r"\bpreferabl[ye]\W+(?:(?:at least|minimum(?: of)?)\s+)?$", re.I)
+# "In lieu of a degree, 5+ years" is asked only of people without the degree; the candidate has one.
+IN_LIEU_OF_DEGREE = re.compile(r"^\W*in lieu of (?:an? |the )?(?:[\w'’]+ )?degree\b", re.I)
 # "[3+] years as a Backend Engineer" names the role instead of the word "experience".
 ROLE_CONTEXT = re.compile(r"\bas an?\b[^.;]{0,40}\b(?:engineer|developer)\b", re.I)
+
+
+# The highest required minimum that still fits the target (raised from 3 on 2026-12-09, user choice).
+MAX_REQUIRED_YEARS = 4
 
 
 def number(value):
@@ -448,6 +554,33 @@ CONTEXT = re.compile(
 EXPERIENCE_LABEL = re.compile(
     r"\b(?:experience|background|qualifications|skills)\b[^.!?]{0,30}:?\s*$", re.I
 )
+
+
+# "(preferred framework: React)" or "(Siemens NX preferred)" qualifies a detail, not the years: a
+# bracket without a quantity is left out when looking for an optional marker.
+ASIDE = re.compile(r"\([^()]*\)")
+# A bracket holding only the marker, "(preferred)", still makes the whole requirement optional.
+BARE_MARKER = re.compile(
+    r"^\(\W*(?:(?:strongly|highly|is|but|a)\s+)*(?:preferred|bonus|plus|nice[- ]to[- ]have|desirable|"
+    r"optional|ideally|not required)\W*\)$",
+    re.I,
+)
+# "At least 18 years of age" is not experience.
+AGE = re.compile(r"\byears? (?:of age|old)\b|\byears or older\b|\bage of \d", re.I)
+# A line opening with the years asks for them even without a word such as "experience":
+# "5+ years managing paid search", "5-8 years in analytics".
+OPENS_WITH_REQUIREMENT = re.compile(
+    r"^\W*(?:(?:at least|minimum(?: of)?)\s+)?\d{1,2}\s*(?:\+|plus\b)?\s*(?:(?:-|–|to)\s*\d{1,2}\s*\+?\s*)?"
+    r"(?:or more\s+)?(?:years?|yrs?)['’]?\s+(?:of\b|in\b|as\b|with\b|working\b|building\b|developing\b|"
+    r"designing\b|managing\b|leading\b|writing\b|shipping\b|running\b|delivering\b|operating\b|"
+    r"owning\b|selling\b|hands[- ]on\b)",
+    re.I,
+)
+
+
+def optional_marker(part: str) -> bool:
+    kept = ASIDE.sub(lambda m: m[0] if YEARS.search(m[0]) or BARE_MARKER.match(m[0]) else " ", part)
+    return bool(OPTIONAL.search(kept))
 
 
 def experience(job):
@@ -500,7 +633,15 @@ def experience(job):
                 and re.match(r"^\W*[\[(]?\d", part)
                 and EXPERIENCE_LABEL.search(previous)
             )
-            if not matches or not (CONTEXT.search(part) or ROLE_CONTEXT.search(part) or labelled):
+            if not matches or not (
+                CONTEXT.search(part)
+                or ROLE_CONTEXT.search(part)
+                or labelled
+                or OPENS_WITH_REQUIREMENT.search(part)
+            ):
+                continue
+            # Company history, a benefit schedule or marketing is not asked of the candidate.
+            if AGE.search(part) or not states_candidate_requirement(part):
                 continue
             alternatives = any(
                 re.search(
@@ -521,6 +662,9 @@ def experience(job):
                     )
                 ) or ((extended or in_months) and RECENCY_WINDOW.search(part[: match.start()])):
                     continue
+                # "3 years within the past 5 years": the 5 is the window, not the minimum.
+                if PAST_WINDOW.search(part[: match.start()]):
+                    continue
                 scale = 12 if match["unit"].lower().startswith("month") else 1
                 low = number(match["low"]) / scale
                 high = number(match["high"]) / scale if match["high"] else None
@@ -533,27 +677,31 @@ def experience(job):
                 )
                 if maximum:
                     low, high = 0, high if high is not None else low
-                optional = optional_section or bool(OPTIONAL.search(part))
+                optional = (
+                    optional_section
+                    or optional_marker(part)
+                    or bool(PREFERABLY.search(part[: match.start()]))
+                    or bool(IN_LIEU_OF_DEGREE.search(part))
+                )
                 uncertain = (
                     alternatives
                     or bool(re.search(r"\b(?:or equivalent|alternatively|unless)\b", part, re.I))
                     or (high is not None and high < low)
+                    or (extended and DEGREE_ALTERNATIVE.search(part[: match.start()]))
+                    # "Around 5 years" is not a strict minimum, whether written in digits or words.
                     or (
-                        extended
-                        and (
-                            DEGREE_ALTERNATIVE.search(part[: match.start()])
-                            or APPROXIMATE.search(part[: match.start()])
-                        )
+                        (extended or low > MAX_REQUIRED_YEARS)
+                        and APPROXIMATE.search(part[: match.start()])
                     )
                 )
                 # A degree may satisfy some required years, but no candidate degree
                 # is known. Preserve its evidence, never subtract guessed credits.
-                degree_sensitive = low > 3 and bool(credits)
+                degree_sensitive = low > MAX_REQUIRED_YEARS and bool(credits)
                 state = (
                     "UNVERIFIED"
                     if uncertain or degree_sensitive
                     else "INELIGIBLE"
-                    if low > 3
+                    if low > MAX_REQUIRED_YEARS
                     else "ELIGIBLE"
                 )
                 extracted.append(
@@ -573,7 +721,7 @@ def experience(job):
                         )
     return requirements(
         findings,
-        "Each required minimum/maximum must fit 0–3 years; alternatives and degree credit need review",
+        "Each required minimum/maximum must fit 0–4 years; alternatives and degree credit need review",
     ), extracted
 
 
@@ -655,7 +803,7 @@ def student_only(job):
         found.append(finding("INELIGIBLE", job.title, "student_enrollment_required", "title"))
     for clause in clauses(job.description):
         if STUDENT_ENROLLED.search(clause) and not re.search(
-            r"\b(?:not|no)\s+(?:need|required|necessary)\b|\bor\s+(?:recent(?:ly)?\s+)?graduat\w*|\brecent(?:ly)?\s+(?:fresh\s+)?graduat\w*|\bfresh\s+graduates?\b",
+            r"\b(?:not|no)\s+(?:need|required|necessary)\b|\bor\s+(?:have\s+|has\s+)?(?:recent(?:ly)?\s+)?graduat\w*|\bstudents and (?:recent )?graduates\b|\brecent(?:ly)?\s+(?:fresh\s+)?graduat\w*|\bfresh\s+graduates?\b",
             clause,
             re.I,
         ):
@@ -787,6 +935,12 @@ CONDITIONAL_OFFICE = re.compile(
     r"(?:based|located|living)\s+(?:in|near)\b)",
     re.I,
 )
+# The same kind of case rule, worded later in the sentence or naming the employees it covers.
+CONDITIONAL_OFFICE_ELSEWHERE = re.compile(
+    r"\bemployees (?:who are )?(?:based|located|living) in (?:our )?office locations\b"
+    r"|^\W*our (?-i:[A-Z]{2,3}(?:/[A-Z]{2,3})*) employees\b",
+    re.I,
+)
 OFFICE_OPTIONAL = re.compile(
     r"\b(?:no|without|optional|voluntary)\b.{0,45}\b(?:office|on[- ]site|in[- ]office)\b"
     r"|\b(?:office|on[- ]site|in[- ]office)\b.{0,45}"
@@ -821,7 +975,9 @@ def workplace(job):
     ]
     # "If the posting is onsite…" and "For candidates based in London…" state a rule for a
     # case that may not be this job or this candidate, so they cannot exclude the job.
-    conditional = [c for c in required if CONDITIONAL_OFFICE.match(c)]
+    conditional = [
+        c for c in required if CONDITIONAL_OFFICE.match(c) or CONDITIONAL_OFFICE_ELSEWHERE.search(c)
+    ]
     mandatory = [
         finding("INELIGIBLE", clause, "mandatory_office_attendance")
         for clause in required
@@ -851,14 +1007,12 @@ def workplace(job):
     decision = requirements(
         [provider, *mandatory], "Only fully remote roles fit the workplace preference"
     )
-    offer = relocation_offer(job.description) if decision.status == "INELIGIBLE" else None
+    offer = sponsorship_evidence(job) if decision.status == "INELIGIBLE" else None
     if offer:
         # Office work after a sponsored move is acceptable to the candidate.
         decision.status = "UNVERIFIED"
         decision.reason = "Office attendance is required, but the posting offers visa sponsorship or relocation help"
-        decision.evidence.append(
-            Evidence(field="description", quote=offer, rule="relocation_offered")
-        )
+        decision.evidence.append(offer)
     return decision
 
 
