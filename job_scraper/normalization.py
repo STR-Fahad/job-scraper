@@ -62,8 +62,14 @@ def workplace(source, raw):
         "weworkremotely",
         "remotefirstjobs",
         "realworkfromanywhere",
+        "remoteyeah",
     }:
         return "remote"
+    if source == "pythonjobs":  # the first line of the description is the location
+        place = str(raw.get("description") or "").partition("\n")[0].strip().lower()
+        return "remote" if place.startswith("remote") and "hybrid" not in place else "unknown"
+    if source == "djangojobs":  # its other values are unreliable, so they decide nothing
+        return "remote" if raw.get("work_mode") == "remote" else "unknown"
     if source == "remotejobs":  # the board is remote-only unless the location says otherwise
         place = str(raw.get("location") or "").lower()
         if "hybrid" in place:

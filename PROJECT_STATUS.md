@@ -2,6 +2,31 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-14 — Full collection, profile v4 carry-over and cloud re-judging (database and judging repo only; no code change)
+
+| Item | Result |
+|---|---|
+| Collection | `collect --all`: 57 sources, 17,787 fetched, 7,884 new, 952 updated, 0 errors; exit code 1 only because 4 Day Week had 9 invalid records. `process`: 9,088 processed, 2,025 copies linked. First real collection of the four new job sites (307 new jobs) and the new boards |
+| Carry-over to profile v4 | 1,623 verdicts made under profile v3 saved with `carry_over` (user decision: keep Eligible, To review and Ineligible, re-judge Unverified). Where v4 had only moved a CV line, the citation was pointed at the line in the same section holding the same exact quote; no quote or verdict was changed. Senior-titled Unverified jobs were carried over, not re-judged |
+| Not carried over | 394 verdicts (8 Eligible, 5 To review, 252 Ineligible, 5 Too senior, 124 never shown): most quote CV lines reworded in v4. Old rows are kept; the user chose not to re-judge them for now |
+| Judging | 1,021 jobs exported (317 Unverified re-judged, 704 new or changed; judging repo `93465b1`): 970 judged and imported with 0 rejected, 16 skipped, 35 left in 5 groups cut off by the usage limit and released again on 2026-12-15 |
+| Result of the 970 | 12 Eligible, 27 To review, 450 Unverified, 481 Ineligible (`final-v4` tags at read time) |
+| Dashboard after import | To review 28, Eligible 12, Unverified 451, Too senior 43, Ineligible 2,039, Applied 12 |
+| Database | `PRAGMA quick_check` ok after the carry-over and after each import; 2,593 assessments under profile v4 |
+| Cloud judges | A and B run every 2 hours. C, D and E (copies made 2026-12-14) are disabled and run only when the user says so; five at once reached the 5-hour usage limit in about 11 minutes |
+| Limits | Himalayas stops at its 100-page cap (2,000 jobs), so older listings are missing. Some new jobs hold only about 300 characters of text: judges marked most Unverified or skipped them. A judge was seen cutting long posting lines to about 300 to 500 characters, so a condition deep in a line can be missed. The start-up verdict sync takes about 5 seconds per unchecked verdict. Scripts for the carry-over and fast import were one-off and are not in the repo |
+
+## 2026-12-14 — Four job sites and seven company boards added (uncommitted)
+
+| Item | Result |
+|---|---|
+| Change | Collectors `railsjobs`, `pythonjobs`, `djangojobs`, `remoteyeah` (public RSS; details and the list of refused sites in the handbook). Boards: Smart Working (lever), Clipboard, Buffer, Kit, Consensys, Nethermind (ashby), Sourcegraph (greenhouse) |
+| How the boards were chosen | 158 public boards (6,361 jobs) screened in a throwaway database; kept only those whose postings say Pakistan, APAC or worldwide. Large boards tied to a country or city were left out |
+| Checks | Re-run before the commit on 2026-12-15: `pytest -q` 1385 passed; `ruff check .` and `ruff format --check .` clean (120 files); `pip check` clean; `git diff --check` clean |
+| Live trial | Throwaway database, real config entries: 365 jobs, 0 invalid, 0 errors; Module 2: 231 Ineligible, 134 Unverified, 0 Eligible |
+| Collected | Into `data/jobs.sqlite3` on 2026-12-14, 0 errors: Rails 8, Python.org 20, DjangoJobs 100, RemoteYeah 179; Clipboard 32, Kit 8, Smart Working 5, Consensys 4, Buffer 2, Nethermind 1, Sourcegraph 9. See the entry above for judging |
+| Limits | Few of these companies' current jobs are non-senior engineering roles; the boards are mostly for future openings. The sites' feeds hold only the newest jobs, and Python.org and Rails are small |
+
 ## 2026-12-11 — Score-v7, judge-decided year lines, profile v4 draft (commit `cb2a3c9`)
 
 Committed 2026-12-14 at the user's request (commit `cb2a3c9`, tag `score-v7-judge-year-lines`). Checks on the committed files: `pytest -q` 1362 passed; `ruff check .` and `ruff format --check .` clean (116 files); `pip check` clean; `git diff --check` clean. Not run again: a live collection, a judging run or a dashboard check. The limits below still apply.

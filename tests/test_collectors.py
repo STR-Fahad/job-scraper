@@ -19,6 +19,9 @@ from job_scraper.http import CollectionError
         "weworkremotely",
         "fourdayweek",
         "remotejobs",
+        "pythonjobs",
+        "djangojobs",
+        "remoteyeah",
     ],
 )
 def test_normalization(source, rows, make_collector):
@@ -293,6 +296,10 @@ def test_weworkremotely_refuses_dtd_feeds(make_collector):
         "remotefirstjobs",
         "realworkfromanywhere",
         "remotejobs",
+        "railsjobs",
+        "pythonjobs",
+        "djangojobs",
+        "remoteyeah",
     ],
 )
 def test_new_aggregates_are_paced_politely(source):
@@ -356,6 +363,68 @@ def test_realworkfromanywhere_parses_feed_and_counts_bad_items(make_collector):
     assert stats.invalid == 1 and stats.pages == 1
 
 
+def test_railsjobs_reads_the_feed_and_leaves_the_workplace_unknown(make_collector):
+    collector, calls, stats = make_collector(
+        "railsjobs", handler=lambda request: httpx.Response(200, text=FEED)
+    )
+    jobs = list(collector.collect())
+    assert [(j.company, j.title) for j in jobs] == [("Acme", "Python Engineer")]
+    # the board also lists hybrid and office jobs, so remote is never assumed
+    assert jobs[0].workplace_type == "unknown" and jobs[0].attribution == "Rails Job Board"
+    assert stats.invalid == 1 and stats.pages == 1
+    assert str(calls[0].url) == "https://jobs.rubyonrails.org/jobs.rss"
+
+
+def test_pythonjobs_splits_title_and_location_line(rows, make_collector):
+    collector, _, _ = make_collector("pythonjobs")
+    job = collector.normalize(rows["pythonjobs"])
+    assert job.location == ["Remote, Worldwide"] and job.workplace_type == "remote"
+    assert job.restrictions == {"candidate_required_location": "Remote, Worldwide"}
+    assert job.description == "Full description" and job.posted_at is None
+    row = {
+        **rows["pythonjobs"],
+        "title": "Engineer (C, C++), Acme, Inc.",
+        "description": "Berlin, Germany\n<p>Full description</p>",
+    }
+    job = collector.normalize(row)
+    assert (job.title, job.company) == ("Engineer (C, C++)", "Acme, Inc.")
+    # an office location is never turned into a remote job or a hiring restriction
+    assert job.workplace_type == "unknown" and job.restrictions == {}
+    row["description"] = "Remote / Hybrid, North Carolina, USA\n<p>Text</p>"
+    assert collector.normalize(row).workplace_type == "unknown"
+    row["description"] = "<p>No location line</p>\n<p>More</p>"
+    job = collector.normalize(row)
+    assert job.location == [] and "No location line" in job.description
+    with pytest.raises(ValueError):
+        collector.normalize({**row, "title": "No company"})
+
+
+def test_djangojobs_reads_its_own_fields_and_distrusts_work_mode(make_collector):
+    feed = """<?xml version="1.0"?>
+<rss version="2.0" xmlns:job="https://djangojobs.net/ns/jobs/1.0"><channel><item>
+<title>Python Developer at Acme</title><link>https://djangojobs.net/jobs/a</link><guid>1</guid>
+<pubDate>Sun, 13 Dec 2026 08:05:30 GMT</pubDate><description>Remote, worldwide</description>
+<job:company>Acme</job:company><job:location>Location not specified</job:location>
+<job:work_mode>hybrid</job:work_mode><job:employment_type>Full-time</job:employment_type>
+</item></channel></rss>"""
+    collector, _, stats = make_collector(
+        "djangojobs", handler=lambda request: httpx.Response(200, text=feed)
+    )
+    job = next(iter(collector.collect()))
+    assert (job.company, job.title, job.location) == ("Acme", "Python Developer", [])
+    assert job.workplace_type == "unknown" and job.employment_type == ["full_time"]
+    assert job.raw["work_mode"] == "hybrid" and stats.invalid == 0
+
+
+def test_remoteyeah_keeps_the_hiring_region(rows, make_collector):
+    collector, _, _ = make_collector("remoteyeah")
+    job = collector.normalize(rows["remoteyeah"])
+    assert job.title == "Engineer" and job.workplace_type == "remote"
+    assert job.restrictions == {"candidate_required_location": "Worldwide"}
+    job = collector.normalize({**rows["remoteyeah"], "location": ""})
+    assert job.location == [] and job.restrictions == {}
+
+
 def test_remotefirstjobs_reads_each_feed_and_dedupes_jobs(make_collector):
     collector, calls, stats = make_collector(
         "remotefirstjobs", handler=lambda request: httpx.Response(200, text=FEED)
@@ -367,7 +436,17 @@ def test_remotefirstjobs_reads_each_feed_and_dedupes_jobs(make_collector):
     assert jobs[0].attribution == "Remote First Jobs"
 
 
-@pytest.mark.parametrize("source", ["realworkfromanywhere", "remotefirstjobs"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "realworkfromanywhere",
+        "remotefirstjobs",
+        "railsjobs",
+        "pythonjobs",
+        "djangojobs",
+        "remoteyeah",
+    ],
+)
 def test_new_rss_collectors_refuse_dtd_feeds(source, make_collector):
     bad = '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "b">]><rss><channel/></rss>'
     collector, _, _ = make_collector(source, handler=lambda request: httpx.Response(200, text=bad))

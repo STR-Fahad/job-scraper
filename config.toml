@@ -206,3 +206,56 @@ page_size = 100
 source = "ashby"
 board = "mercor"
 company = "Mercor"
+
+# Added 2026-12-14 at the user's request: job sites with a public RSS feed offered to subscribers
+# (one request each a run; credit and link back kept).
+[[sources]]
+source = "railsjobs"  # official Rails Job Board: small, mostly senior and the Americas
+
+[[sources]]
+source = "pythonjobs"  # Python.org: about 20 jobs, several open worldwide
+
+[[sources]]
+source = "djangojobs"  # DjangoJobs.net: newest 100; includes office jobs
+
+[[sources]]
+source = "remoteyeah"  # RemoteYeah: remote engineering jobs; descriptions are the site's summaries
+
+# Added 2026-12-14: boards whose own postings say they hire in Pakistan, in APAC or worldwide, found
+# by screening 158 public boards.
+
+[[sources]]
+source = "lever"  # posts roles located in Pakistan
+board = "smart-working-solutions"
+company = "Smart Working"
+page_size = 100
+
+[[sources]]
+source = "ashby"  # "Work from anywhere in the world"; APAC roles
+board = "clipboard"
+company = "Clipboard"
+
+[[sources]]
+source = "greenhouse"  # hires almost anywhere unless a posting says otherwise
+board = "sourcegraph91"
+company = "Sourcegraph"
+
+[[sources]]
+source = "ashby"  # fully distributed; some roles limit the time zone
+board = "buffer"
+company = "Buffer"
+
+[[sources]]
+source = "ashby"  # same pay wherever you live; overlaps US hours
+board = "kit"
+company = "Kit"
+
+[[sources]]
+source = "ashby"  # "We hire the best people wherever they are"; its other board is on Greenhouse
+board = "consensys"
+company = "Consensys"
+
+[[sources]]
+source = "ashby"  # "Remote, Worldwide"; only a general application on 2026-12-14
+board = "nethermind"
+company = "Nethermind"

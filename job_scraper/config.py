@@ -48,6 +48,10 @@ class SourceConfig(BaseModel):
             "remotefirstjobs",
             "realworkfromanywhere",
             "remotejobs",
+            "railsjobs",
+            "pythonjobs",
+            "djangojobs",
+            "remoteyeah",
         }:
             self.interval_seconds = max(self.interval_seconds, 5)
             self.cooldown_seconds = max(self.cooldown_seconds, 21600)

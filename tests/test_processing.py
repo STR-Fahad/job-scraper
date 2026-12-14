@@ -317,6 +317,10 @@ def test_cli_process_and_filter(tmp_path, capsys):
         "remotefirstjobs",
         "realworkfromanywhere",
         "remotejobs",
+        "railsjobs",
+        "pythonjobs",
+        "djangojobs",
+        "remoteyeah",
     ],
 )
 def test_all_provider_models_are_supported(source, rows, make_collector):

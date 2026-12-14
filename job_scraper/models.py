@@ -22,6 +22,10 @@ Source = Literal[
     "remotefirstjobs",
     "realworkfromanywhere",
     "remotejobs",
+    "railsjobs",
+    "pythonjobs",
+    "djangojobs",
+    "remoteyeah",
 ]
 
 
