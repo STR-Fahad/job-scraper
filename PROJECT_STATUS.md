@@ -16,7 +16,7 @@
 | Cloud judges | A and B run every 2 hours. C, D and E (copies made 2026-12-14) are disabled and run only when the user says so; five at once reached the 5-hour usage limit in about 11 minutes |
 | Limits | Himalayas stops at its 100-page cap (2,000 jobs), so older listings are missing. Some new jobs hold only about 300 characters of text: judges marked most Unverified or skipped them. A judge was seen cutting long posting lines to about 300 to 500 characters, so a condition deep in a line can be missed. The start-up verdict sync takes about 5 seconds per unchecked verdict. Scripts for the carry-over and fast import were one-off and are not in the repo |
 
-## 2026-12-14 — Four job sites and seven company boards added (uncommitted)
+## 2026-12-14 — Four job sites and seven company boards added (commit `0f0d27c`, tag `job-sites-and-boards-dec14`)
 
 | Item | Result |
 |---|---|
