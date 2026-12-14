@@ -2,7 +2,9 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
-## 2026-12-11 — Score-v7, judge-decided year lines, profile v4 draft (uncommitted)
+## 2026-12-11 — Score-v7, judge-decided year lines, profile v4 draft (commit `cb2a3c9`)
+
+Committed 2026-12-14 at the user's request (commit `cb2a3c9`, tag `score-v7-judge-year-lines`). Checks on the committed files: `pytest -q` 1362 passed; `ruff check .` and `ruff format --check .` clean (116 files); `pip check` clean; `git diff --check` clean. Not run again: a live collection, a judging run or a dashboard check. The limits below still apply.
 
 | Item | Result |
 |---|---|
