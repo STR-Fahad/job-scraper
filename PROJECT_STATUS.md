@@ -2,6 +2,18 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-11 — Score-v7, judge-decided year lines, profile v4 draft (uncommitted)
+
+| Item | Result |
+|---|---|
+| Change | Score-v7 (see handbook): judge-backed duty credit (MATCHED for met + work quote, else PARTIAL), skills-only or duties-only postings scored, employer-history years leave the score, job-board/heading lines excluded, more non-software titles filtered. Judges now decide year-line dismissals (`yearlines.clearly_asks_candidate`). Cloud rules gained a Duties section and no longer hard-code 15 months. |
+| Checks | Full pytest 1362 passed; Ruff check and format clean; pip check clean; `git diff --check` clean |
+| Offline re-check | 1,035 repo verdicts with exported files (no DB writes): credited duties about 82 to 705; scores 40+ from 15 to 76, 60+ from 8 to 27; 303 unscored now scored; 5 refused (nonreq verdict format). The other 1,006 verdicts have no exported job file and were not re-checked. |
+| Database | Untouched. Every saved verdict is stale under score-v7 until re-imported (`judging-import`). |
+| Profile | Version 4 approved by the user (hash `8773a216a9ad`, 24 months = Dubizzle 17 + Faradini internship 7) and saved as `data/candidate-profile.json` (git-ignored). The `candidate_profiles` table was dropped at the user's request (integrity ok); v2/v3 hashes kept in `previous_hashes` for carry-over, older profile texts only in the weekly backup. Every verdict is now stale (new profile hash); a full re-judge is needed, and the judging repo still holds the v3 `profile.json` until the next export. |
+| Eligible rule | Cloud rules allow ELIGIBLE when the core stack is shown by real use in a project and the posting asks for no professional/production experience in it (`core_stack_project_evidence`, for a human to check). |
+| Found | Judges said Eligible on only 8 of 2,041 jobs. Of the 76 jobs now scoring 40+ but judged Unverified, most carry a real location or office blocker; the rest are held back by "core stack only in projects" (project evidence never makes a core skill Eligible). |
+
 ## 2026-12-10 — Dec 8 to 10 work committed (commit `946f7db`, tag `screening-v320-remotejobs-weekly-backup`)
 
 At the user's request, all pending work was committed: screening rules to `pakistan-0-3-v3.20`, the 4-year experience limit, the RemoteJobs.org collector and new boards, parallel collect workers, shared-database safety, the weekly backup script, the faster judging export and the dashboard applied-card buttons. Checks on the committed files: `pytest -q` 1305 passed; `ruff check .` and `ruff format --check .` clean (116 files); `pip check` clean. Not run again: a live collection, a judging run or a dashboard check. `.claude/` and `.handoffs/` stay local and untracked. The "Known limits" in the entries below still apply.

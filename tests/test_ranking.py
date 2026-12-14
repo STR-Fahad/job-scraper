@@ -11,7 +11,7 @@ import sqlite3
 import pytest
 
 from job_scraper import ranking, reviews
-from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
+from job_scraper.candidate import CandidateProfile, ProfileEntry
 from job_scraper.cli import main
 from job_scraper.config import MatchingConfig
 from job_scraper.matching import (
@@ -20,6 +20,7 @@ from job_scraper.matching import (
     candidates,
     ensure_schema,
     latest_profile,
+    save_approved_profile,
     score_resolved,
 )
 from job_scraper.models import Job
@@ -38,7 +39,6 @@ PROTECTED = (
     "job_sources",
     "job_classifications",
     "job_classification_history",
-    "candidate_profiles",
     "lifecycle_events",
     "ai_assessments",
 )
@@ -108,12 +108,7 @@ def _approve(store):
         skills=["Python"],
         experience_years=1.25,
     )
-    with store.db:
-        store.db.execute(
-            "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) "
-            "VALUES (?,?,?,?)",
-            ("2026-11-02", 1, profile_hash(profile), profile_json(profile)),
-        )
+    save_approved_profile(store, profile)
 
 
 def _seed(store, jobs):
@@ -299,12 +294,7 @@ def test_new_profile_makes_assessment_stale(store):
     ids = _seed(store, [_job("one")])
     _assess(store, ids["one"], STRONG)
     revised = CandidateProfile(skills=["Python", "SQL"], experience_years=1.25)
-    with store.db:
-        store.db.execute(
-            "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) "
-            "VALUES (?,?,?,?)",
-            ("2026-11-03", 1, profile_hash(revised), profile_json(revised)),
-        )
+    save_approved_profile(store, revised)
     assert ranking.rank(store, CONFIG)["counts"]["stale"] == 1
 
 

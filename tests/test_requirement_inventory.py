@@ -4,10 +4,10 @@ import pytest
 from assessing import assess
 from pydantic import ValidationError
 
-from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
+from job_scraper.candidate import CandidateProfile, ProfileEntry
 from job_scraper.config import MatchingConfig
 from job_scraper.evidence import EvidenceError, build_segments
-from job_scraper.matching import ensure_schema
+from job_scraper.matching import ensure_schema, save_approved_profile
 from job_scraper.models import Job
 from job_scraper.processing import process_jobs
 from job_scraper.requirements import (
@@ -213,11 +213,7 @@ def test_job22_complete_assessment_saves():
         store.upsert(job)
         process_jobs(store)
         ensure_schema(store)
-        with store.db:
-            store.db.execute(
-                "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
-                ("2026-10-29", 1, profile_hash(profile), profile_json(profile)),
-            )
+        save_approved_profile(store, profile)
 
         assert len(extract_requirements(description)) == 30
         record = assess(store, MatchingConfig(), _classifications, job_id=1)

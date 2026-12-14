@@ -30,7 +30,7 @@ SCREENING_VERSION = "pakistan-0-3-v3.9"
 
 PROMPT_VERSION = "match-v9"
 ANALYSIS_SCHEMA_VERSION = "analysis-v7"
-SCORING_VERSION = "score-v6"
+SCORING_VERSION = "score-v7"
 # Only part of the job fingerprint, never a limit on what a judge reads. Changing it would make the
 # saved verdicts of long postings stale.
 FINGERPRINT_CHARS = 12000
@@ -69,7 +69,22 @@ NON_SOFTWARE_TITLE = re.compile(
     r"\b(?:mechanical|electrical|electronics?|civil|chemical|structural|hardware|manufacturing|"
     r"mechatronics?|semiconductor|halbleiter|process engineer|battery|high.voltage|field engineer|"
     r"field application|sales engineer|pre.?sales|presales|instruments?|thermo.mechanical|"
-    r"signal processing|rf|optical|photonic)\b",
+    r"signal processing|rf|optical|photonic|"
+    # Checked on 2,041 judged jobs (2026-12-11): 52 of the 53 titles these words matched were
+    # judged not software engineering. Marketing and go-to-market titles are left in on purpose
+    # (e.g. "Software Engineer - Core Marketing Platforms").
+    r"sales|strategist|community|audit|auditor|avionics|propulsion|flight control|microwave|"
+    r"annotation|labell?ing|revenue operations|interior|stylist|business developer|bdr)\b",
+    re.I,
+)
+
+# Job-board furniture and bare headings a judge sometimes labels as a skill: "Find more",
+# "Jobs in United Kingdom on Arbeitnow", "Originally posted on Himalayas", "What we offer".
+# They are never a qualification, so they leave the score instead of counting as unmet.
+BOARD_OR_HEADING_TEXT = re.compile(
+    r"\W*(?:find(?: more)?|about us|what we offer|preferred|requirements?|qualifications?"
+    r"|himalayas|originally posted on\b.{0,60}"
+    r"|(?:english speaking )?jobs in [\w .,'-]{2,40} on [\w.-]{2,30})\W*",
     re.I,
 )
 
@@ -178,7 +193,11 @@ def _scored_items(items: list[dict], inventory) -> tuple[dict[str, list[dict]], 
     for index, item in enumerate(items):
         reason = None
         component = next((n for n, k in COMPONENT_KINDS.items() if k == item["kind"]), None)
-        if item["kind"] in {"req", "pref"} and "alternative_options" not in item:
+        if item["kind"] in {"req", "pref"} and (
+            not re.search(r"\w", item["text"]) or BOARD_OR_HEADING_TEXT.fullmatch(item["text"])
+        ):
+            reason = "job_board_or_heading_text"
+        elif item["kind"] in {"req", "pref"} and "alternative_options" not in item:
             key = (item["kind"], canonical_skill(item["text"]))
             if key in strictest and strictest[key] != index:
                 reason = "duplicate_skill_requirement"
@@ -188,6 +207,12 @@ def _scored_items(items: list[dict], inventory) -> tuple[dict[str, list[dict]], 
         }:
             # A preferred level or an upper bound is not a minimum to satisfy or miss.
             reason = "experience_level_is_not_a_minimum"
+        elif (
+            item["kind"] == "exp"
+            and _comparison(item).get("requirement_kind") == "employer_history"
+        ):
+            # "For over 30 years we've been making games": the employer's years, not a minimum.
+            reason = "years_not_asked_of_candidate"
         elif item["kind"] == "exp" and general_years and not _numeric_experience(item):
             reason = "subsumed_by_numeric_experience_minimum"
         elif item["kind"] == "unresolved":
@@ -238,11 +263,12 @@ def score_resolved(
     # The resolver checks direct job quotations, required skill and duty presence,
     # and every explicit numerical experience segment. Candidate gaps are scores,
     # not missing extraction. A posting need not specify years or preferences.
-    unscored = (
-        not any(x["kind"] == "req" for x in components["required_skills"])
-        or not components["role_alignment"]
-    )
-    if unscored and not allow_unscored:
+    # Since score-v7 a posting is scored from whichever of skills and duties it states (the
+    # missing category is simply not applicable); only a posting with neither is unscored.
+    has_skills = any(x["kind"] == "req" for x in components["required_skills"])
+    has_duties = bool(components["role_alignment"])
+    unscored = not has_skills and not has_duties
+    if not allow_unscored and not (has_skills and has_duties):
         raise EvidenceError("coverage_validation", "findings", "incomplete_job_requirements")
     preferred_stated = any(
         item.section == "preferred" and not item.heading for item in inventory or []
@@ -323,21 +349,12 @@ def score_resolved(
 
 
 def ensure_schema(store) -> None:
-    tables = {
-        row[0]
-        for row in store.db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name IN ('candidate_profiles','ai_assessments')"
-        )
-    }
-    if len(tables) == 2:
+    if store.db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_assessments'"
+    ).fetchone():
         return
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")
-        store.db.execute("""CREATE TABLE IF NOT EXISTS candidate_profiles (
-            version INTEGER PRIMARY KEY, created_at TEXT NOT NULL,
-            approved INTEGER NOT NULL CHECK(approved IN (0,1)),
-            profile_hash TEXT NOT NULL, profile TEXT NOT NULL CHECK(json_valid(profile)))""")
         store.db.execute("""CREATE TABLE IF NOT EXISTS ai_assessments (
             id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, job_identity TEXT NOT NULL CHECK(json_valid(job_identity)),
             profile_version INTEGER NOT NULL, profile_hash TEXT NOT NULL,
@@ -352,19 +369,86 @@ def ensure_schema(store) -> None:
         )
 
 
+# The approved CV profile lives in one private JSON file next to the database (2026-12-11, user
+# decision): it is static, so the database no longer stores it. `data/` and
+# `candidate-profile*.json` are git-ignored. Fields: version, approved_at, previous_hashes
+# (earlier approved profiles, for verdict carry-over) and profile. The hash is always recomputed.
+PROFILE_FILE = "candidate-profile.json"
+DRAFT_FILE = "candidate-profile-draft.json"
+
+
+def profile_file(store_or_path) -> Path:
+    raw = str(getattr(store_or_path, "path", store_or_path))
+    if raw == ":memory:" or raw.startswith("file::memory:"):
+        # An in-memory store (tests) keeps its profile in its own temporary folder.
+        folder = getattr(store_or_path, "_profile_dir", None)
+        if folder is None:
+            import tempfile
+
+            folder = tempfile.mkdtemp(prefix="job-scraper-profile-")
+            store_or_path._profile_dir = folder
+        return Path(folder) / PROFILE_FILE
+    return Path(raw).parent / PROFILE_FILE
+
+
+def _draft_file(store) -> Path:
+    return profile_file(store).with_name(DRAFT_FILE)
+
+
+def read_profile_file(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    profile = CandidateProfile.model_validate(data["profile"])
+    return {
+        "version": data["version"],
+        "approved": True,
+        "approved_at": data.get("approved_at"),
+        "profile_hash": profile_hash(profile),
+        "previous_hashes": list(data.get("previous_hashes") or []),
+        "experience": experience_summary(data["profile"]),
+        "profile": data["profile"],
+    }
+
+
+def save_approved_profile(store, profile: CandidateProfile | dict) -> dict:
+    """Write `profile` as the new approved version (the old hash is kept for carry-over)."""
+    if not isinstance(profile, CandidateProfile):
+        profile = CandidateProfile.model_validate(profile)
+    path = profile_file(store)
+    current = read_profile_file(path)
+    previous = current["previous_hashes"] if current else []
+    if current and current["profile_hash"] not in previous:
+        previous = [*previous, current["profile_hash"]]
+    data = {
+        "version": (current["version"] if current else 0) + 1,
+        "approved_at": datetime.now(UTC).isoformat(),
+        "previous_hashes": previous,
+        "profile": json.loads(profile_json(profile)),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return read_profile_file(path)
+
+
+def approved_hashes(store) -> set[str]:
+    """Hashes of the approved profile and every earlier approved one."""
+    current = read_profile_file(profile_file(store))
+    return {current["profile_hash"], *current["previous_hashes"]} if current else set()
+
+
 def import_profile(store, path: Path) -> dict:
     try:
         profile = extract_pdf(path)
     except ValidationError:
         raise ValueError("CV extraction produced invalid or overly long content") from None
-    ensure_schema(store)
-    with store.db:
-        version = store.db.execute(
-            "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
-            (datetime.now(UTC).isoformat(), 0, profile_hash(profile), profile_json(profile)),
-        ).lastrowid
+    draft = _draft_file(store)
+    draft.parent.mkdir(parents=True, exist_ok=True)
+    draft.write_text(profile_json(profile), encoding="utf-8")
     return {
-        "version": version,
+        "draft": str(draft),
         "approved": False,
         "experience": profile.experience_summary(),
         "profile": profile.model_dump(),
@@ -372,23 +456,17 @@ def import_profile(store, path: Path) -> dict:
 
 
 def latest_profile(store, *, approved_only=False) -> dict | None:
-    ensure_schema(store)
-    row = store.db.execute(
-        "SELECT * FROM candidate_profiles WHERE (?=0 OR approved=1) ORDER BY version DESC LIMIT 1",
-        (int(approved_only),),
-    ).fetchone()
-    return (
-        {
-            "version": row["version"],
-            "approved": bool(row["approved"]),
-            "profile_hash": row["profile_hash"],
-            # Derived for display and comparison; the stored profile text is never rewritten.
-            "experience": experience_summary(json.loads(row["profile"])),
-            "profile": json.loads(row["profile"]),
+    draft = _draft_file(store)
+    if not approved_only and draft.exists():
+        data = json.loads(draft.read_text(encoding="utf-8"))
+        return {
+            "version": None,
+            "approved": False,
+            "profile_hash": profile_hash(CandidateProfile.model_validate(data)),
+            "experience": experience_summary(data),
+            "profile": data,
         }
-        if row
-        else None
-    )
+    return read_profile_file(profile_file(store))
 
 
 def approve_profile(store, path: Path) -> dict:
@@ -398,19 +476,14 @@ def approve_profile(store, path: Path) -> dict:
         profile = CandidateProfile.model_validate_json(path.read_text(encoding="utf-8"))
     except ValidationError:
         raise ValueError("Reviewed profile JSON is invalid") from None
-    serialized = profile_json(profile)
-    if not latest_profile(store):
-        raise ValueError("Import and review a PDF before approving a profile")
-    with store.db:
-        version = store.db.execute(
-            "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
-            (datetime.now(UTC).isoformat(), 1, profile_hash(profile), serialized),
-        ).lastrowid
+    saved = save_approved_profile(store, profile)
+    _draft_file(store).unlink(missing_ok=True)
     return {
-        "version": version,
+        "version": saved["version"],
         "approved": True,
-        "profile_hash": profile_hash(profile),
-        "experience": profile.experience_summary(),
+        "profile_hash": saved["profile_hash"],
+        "experience": saved["experience"],
+        "file": str(profile_file(store)),
     }
 
 
@@ -421,8 +494,6 @@ def export_profile(store, path: Path) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         raise ValueError("Review file already exists; choose another path")
-    # The review file shows experience in months (the canonical form); an older stored
-    # profile with decimal years is converted exactly. The stored row is not modified.
     reviewed = CandidateProfile.model_validate(row["profile"]).model_dump()
     path.write_text(json.dumps(reviewed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return {"path": str(path), "version": row["version"], "experience": row["experience"]}
@@ -570,8 +641,5 @@ def _save(store, candidate, approved, fingerprint, model, rules, result, usage) 
 def _approved_profile(store) -> dict:
     approved = latest_profile(store, approved_only=True)
     if not approved:
-        raise ValueError("Approve a reviewed sanitized profile before analysis")
-    newest = latest_profile(store)
-    if newest["version"] != approved["version"]:
-        raise ValueError("A newer draft profile needs review and approval before analysis")
+        raise ValueError(f"Approve a reviewed profile first (expected {profile_file(store)})")
     return approved

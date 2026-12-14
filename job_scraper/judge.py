@@ -57,11 +57,14 @@ from .matching import (
     _job_input,
     _rule_hash,
     _save,
+    _signals_from_resolved,
+    approved_hashes,
     candidates,
+    score_resolved,
 )
 from .processing import inspect_results
 from .requirements import ClassifiedRequirements, RequirementItem, extract_requirements
-from .yearlines import states_candidate_requirement
+from .yearlines import clearly_asks_candidate, states_candidate_requirement
 
 JUDGMENT_VERSION = "judgment-v1"
 LABELER = "claude-session"
@@ -477,10 +480,10 @@ def _check_dismissed(entry: Verdict, item: RequirementItem, fail) -> None:
         fail("job_quote_not_in_item")
     if not entry.note.strip():
         fail("not_a_requirement_needs_note")
-    if states_candidate_requirement(item.text):
+    if clearly_asks_candidate(item.text):
         fail(
             "not_a_requirement_refused",
-            "the line is not clearly about the employer, a benefit or marketing; mark it exp",
+            "the line asks the candidate for years; mark it exp",
         )
 
 
@@ -678,11 +681,72 @@ def validate(
     """Full validation without saving. Returns (context, result, judgment) or raises."""
     judgment = _parse(path)
     ctx = _context(store, config, judgment.job_id)
-    earlier = {
-        row[0]
-        for row in store.db.execute("SELECT profile_hash FROM candidate_profiles WHERE approved=1")
-    }
+    earlier = approved_hashes(store)
     return check_with_context(ctx, config, judgment, earlier_hashes=earlier, carry_over=carry_over)
+
+
+def _credit_judged_duties(result: dict, judgment: Judgment, ctx: dict) -> bool:
+    """Credit for a duty the judge backs with a verified CV quote (score-v7).
+
+    Python's own duty rule needs a named technology in the duty, so plain duties ("design and
+    build backend services") could never earn credit. A met or partial duty verdict whose cited
+    work or project quote passed `_check_items` now counts: MATCHED when the verdict is met and
+    the quote is from work experience (the same standard as a professional skill), otherwise
+    PARTIAL. A skills-list quote never counts."""
+    verdicts = {v.requirement_id: v for v in judgment.requirements}
+    changed = False
+    for finding in result["referenced_findings"]:
+        if finding["kind"] != "duty" or finding["match_state"] != "UNVERIFIED":
+            continue
+        entry = verdicts.get(finding["job_evidence_id"])
+        if entry is None or entry.verdict not in {"met", "partial"} or "duty" not in entry.kinds:
+            continue
+        cited = [
+            (ev, ctx["by_id"].get(ev.evidence_id))
+            for ev in entry.cv_evidence
+            if ctx["by_id"].get(ev.evidence_id) is not None
+            and ctx["by_id"][ev.evidence_id].field.startswith(("experience[", "projects["))
+        ]
+        if not cited:
+            continue
+        work = [pair for pair in cited if pair[1].field.startswith("experience[")]
+        evidence, segment = (work or cited)[0]
+        full = entry.verdict == "met" and bool(work)
+        finding.update(
+            match_state="MATCHED" if full else "PARTIAL",
+            matched=True,
+            profile_evidence_id=segment.id,
+            profile_excerpt=evidence.quote,
+            skill_support_level="professional" if full else "judge_verified",
+        )
+        finding["derived_fields"].append("duty_partial_from_judge_verified_quote")
+        changed = True
+    return changed
+
+
+def _mark_employer_years(result: dict, inventory) -> bool:
+    """A years minimum on a line about the employer, a benefit or marketing is not asked of the
+    candidate (score-v7): "For over 30 years we've been making games" once read as a 30-year
+    minimum and made the job Ineligible. Only lines `states_candidate_requirement` clearly
+    clears are changed; any line that also asks the candidate for years stays a minimum."""
+    texts = {item.id: item.text for item in inventory}
+    changed = False
+    for finding in result["referenced_findings"]:
+        view = finding.get("experience_comparison") or {}
+        text = texts.get(finding.get("job_evidence_id"))
+        if (
+            finding.get("kind") != "exp"
+            or view.get("requirement_kind") not in {"minimum", "range"}
+            or text is None
+            or states_candidate_requirement(text)
+        ):
+            continue
+        finding["experience_comparison"] = {**view, "requirement_kind": "employer_history"}
+        finding["match_state"] = "UNVERIFIED"
+        finding["matched"] = False
+        finding["derived_fields"].append("years_not_asked_of_candidate")
+        changed = True
+    return changed
 
 
 def check_with_context(
@@ -736,15 +800,9 @@ def check_with_context(
             except EvidenceError as exc:
                 if (exc.stage, exc.reason) not in UNSCORABLE:
                     raise
-                if judgment.overall.decision == "ELIGIBLE":
-                    raise EvidenceError(
-                        exc.stage,
-                        exc.requirement_id,
-                        f"{exc.reason}_so_not_eligible (the posting states nothing to score; "
-                        "an Eligible verdict needs scorable requirements; use UNVERIFIED)",
-                    ) from None
-                # No requirements or duties are stated, so there is nothing to score: save the
-                # verdict without a fit score. Such a job can never be Eligible (decision.py).
+                # The posting states skills or duties but not both: score what it states. With
+                # neither there is nothing to score, so the verdict is saved without a fit
+                # score and such a job can never be Eligible (decision.py).
                 result = _assessment(
                     classified,
                     inventory,
@@ -754,6 +812,20 @@ def check_with_context(
                     config,
                     allow_unscored=True,
                 )
+                if result.get("unscored") and judgment.overall.decision == "ELIGIBLE":
+                    raise EvidenceError(
+                        exc.stage,
+                        exc.requirement_id,
+                        f"{exc.reason}_so_not_eligible (the posting states nothing to score; "
+                        "an Eligible verdict needs scorable requirements; use UNVERIFIED)",
+                    ) from None
+            changed = _mark_employer_years(result, inventory)
+            changed = _credit_judged_duties(result, judgment, ctx) or changed
+            if changed:
+                findings = result["referenced_findings"]
+                # Completeness was already decided above; the rescore only changes states.
+                result.update(score_resolved(findings, config, inventory, allow_unscored=True))
+                result["signals"] = _signals_from_resolved(findings).model_dump()
             errors += _check_experience(judgment, result, ctx)
         except EvidenceError as exc:
             for each in getattr(exc, "all_errors", None) or [exc]:

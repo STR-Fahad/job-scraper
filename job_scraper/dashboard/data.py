@@ -65,7 +65,7 @@ def signature(db) -> tuple:
         one("SELECT coalesce(max(id),0) FROM lifecycle_events"),
         one("SELECT coalesce(max(id),0) FROM ai_assessments"),
         one("SELECT count(*) FROM ai_assessments"),
-        one("SELECT coalesce(max(version),0) FROM candidate_profiles WHERE approved=1"),
+        (approved_profile_summary(db) or {}).get("hash"),
         review_mark,
         duplicate_mark,
     )
@@ -494,13 +494,14 @@ def job_detail(path, config, snapshot: Snapshot, job_id: int) -> dict | None:
 
 
 def approved_profile_summary(db) -> dict | None:
-    row = db.execute(
-        "SELECT version,profile_hash,created_at,profile FROM candidate_profiles "
-        "WHERE approved=1 ORDER BY version DESC LIMIT 1"
-    ).fetchone()
+    """The approved profile file next to the open database (`matching.PROFILE_FILE`)."""
+    from ..matching import profile_file, read_profile_file
+
+    main = next((r[2] for r in db.execute("PRAGMA database_list") if r[1] == "main"), "")
+    row = read_profile_file(profile_file(main)) if main else None
     if not row:
         return None
-    profile = json.loads(row["profile"])
+    profile = row["profile"]
     months = profile.get("experience_months")
     if months is None and profile.get("experience_years") is not None:
         months = round(float(profile["experience_years"]) * 12)

@@ -10,10 +10,10 @@ from assessing import assess
 from test_storage import job
 
 from job_scraper import matching
-from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
+from job_scraper.candidate import CandidateProfile, ProfileEntry
 from job_scraper.config import MatchingConfig
 from job_scraper.evidence import EvidenceError, build_segments, build_skill_catalog
-from job_scraper.matching import ensure_schema
+from job_scraper.matching import ensure_schema, save_approved_profile
 from job_scraper.processing import process_jobs
 from job_scraper.requirements import (
     VERSION,
@@ -292,11 +292,7 @@ def test_job_2932_assessment_saves_and_stays_unverified():
         store.upsert(posting)
         process_jobs(store)
         ensure_schema(store)
-        with store.db:
-            store.db.execute(
-                "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
-                ("2026-11-04", 1, profile_hash(profile), profile_json(profile)),
-            )
+        save_approved_profile(store, profile)
         record = assess(
             store,
             MatchingConfig(),

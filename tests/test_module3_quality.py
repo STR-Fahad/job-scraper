@@ -8,11 +8,11 @@ from assessing import assess
 from test_storage import job
 
 from job_scraper import matching
-from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
+from job_scraper.candidate import CandidateProfile, ProfileEntry
 from job_scraper.config import MatchingConfig
 from job_scraper.evidence import EvidenceError, build_segments, build_skill_catalog
 from job_scraper.experience import compare, parse_requirement
-from job_scraper.matching import ensure_schema
+from job_scraper.matching import ensure_schema, save_approved_profile
 from job_scraper.processing import process_jobs
 from job_scraper.requirements import (
     VERSION,
@@ -37,7 +37,7 @@ R051 = (
 
 def test_versions():
     assert VERSION == "requirements-v4"
-    assert (matching.SCORING_VERSION, matching.EVIDENCE_VERSION) == ("score-v6", "evidence-v12")
+    assert (matching.SCORING_VERSION, matching.EVIDENCE_VERSION) == ("score-v7", "evidence-v12")
     assert (matching.PROMPT_VERSION, matching.ANALYSIS_SCHEMA_VERSION) == (
         "match-v9",
         "analysis-v7",
@@ -224,11 +224,7 @@ def test_saved_assessment_keeps_the_original_label_and_records_the_normalization
         store.upsert(posting)
         process_jobs(store)
         ensure_schema(store)
-        with store.db:
-            store.db.execute(
-                "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
-                ("2026-11-04", 1, profile_hash(profile), profile_json(profile)),
-            )
+        save_approved_profile(store, profile)
         saved = assess(store, MatchingConfig(), lambda _: response.model_dump()["items"], job_id=1)[
             "result"
         ]
@@ -375,3 +371,32 @@ def test_normalization_notes_are_plain_data():
     inventory = extract_requirements("Experience with Ruby.\n" + R051 + "\nMaintain services.")
     resolve(inventory, classify(inventory, R002="nonreq"), notes=notes)
     assert json.loads(json.dumps(notes))[0]["original"] == ["nonreq"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Account Executive, Sales Specialist",
+        "Content Strategist",
+        "Community Manager",
+        "IT Audit Engineer",
+        "Avionics System Engineer",
+        "AI Trainer - Video Annotation",
+        "Revenue Operations Engineer",
+    ],
+)
+def test_more_non_software_titles_are_left_out(title):
+    assert matching.NON_SOFTWARE_TITLE.search(title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Software Engineer - Core Marketing Platforms",
+        "Front End Engineer, Marketing",
+        "Salesforce Developer",
+        "Backend Engineer",
+    ],
+)
+def test_software_titles_near_those_words_stay_in(title):
+    assert not matching.NON_SOFTWARE_TITLE.search(title)

@@ -104,3 +104,52 @@ def states_candidate_requirement(text: str) -> bool:
     if about_else:
         return False
     return bool(OPENS_WITH_YEARS.search(text)) or not EMPLOYER_HISTORY.search(text)
+
+
+# "Experience managing client teams for over 5 years": experience wording first, years after.
+EXPERIENCE_FOR_YEARS = re.compile(
+    r"^\W*experience\b[^.]{0,80}?\bfor (?:over |more than |at least )?" + _QUANTITY, re.I
+)
+
+# "React.js: 3+ years, Node.js: 5+ years": a skill with the years it needs.
+SKILL_COLON_YEARS = re.compile(r"[\w.+#-]+\s*:\s*" + _QUANTITY, re.I)
+
+# A line that opens with an amount of time, months included: "6+ months of experience with REST
+# APIs", "About 1-3 years building web applications", "Up to 5 years writing firmware".
+OPENS_WITH_AMOUNT = re.compile(
+    r"^\W*(?:about |around |approximately |up to |ideally |minimum of |min\.? )?\d+(?:\.\d+)?"
+    r"\s*(?:(?:-|–|to)\s*\d+\s*)?\+?\s*(?:months?|years?|yrs?)\b",
+    re.I,
+)
+# Wording about the candidate's own work. Outside an employer-history, benefit or biography
+# line it means the years are asked of the candidate.
+CANDIDATE_WORDS = re.compile(
+    r"\b(?:experience[sd]?|you|your|candidates?|required|requires|minimum|at least|proven|"
+    r"professional|hands-on|building|writing|developing|working with|knowledge|"
+    r"in an? [\w -]{0,30}(?:position|role))\b",
+    re.I,
+)
+
+
+def clearly_asks_candidate(text: str) -> bool:
+    """True when a year line plainly asks the candidate for years (2026-12-11).
+
+    Used to refuse a judge's `not_a_requirement` dismissal. Since this date the judge decides
+    whether a year line is about the employer, a benefit or a biography; Python refuses only a
+    line that asks the candidate ("you have", "at least", "required", "5+ years of ...
+    experience", a role with years). Before, a dismissal needed a known employer-history
+    phrasing, so every unforeseen phrasing ("For over 30 years we've been making games") had to
+    be labelled a minimum. `states_candidate_requirement` keeps the stricter old reading for
+    screening and for Python's own automatic marking."""
+    if ASKED_OF_CANDIDATE.search(text) or ROLE_WITH_YEARS.search(text):
+        return True
+    if SKILL_COLON_YEARS.search(text) or EXPERIENCE_FOR_YEARS.search(text):
+        return True
+    # "10+ years as a Great Place to Work" opens with years but is marketing.
+    benefit = BENEFIT_OR_MARKETING.search(text) and not YEARS_OF_EXPERIENCE.search(text)
+    if OPENS_WITH_YEARS.search(text) and not benefit:
+        return True
+    if OPENS_WITH_AMOUNT.search(text) and not benefit:
+        return True
+    about_else = EMPLOYER_HISTORY.search(text) or BENEFIT_OR_MARKETING.search(text)
+    return bool(CANDIDATE_WORDS.search(text)) and not about_else

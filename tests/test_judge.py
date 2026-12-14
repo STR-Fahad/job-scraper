@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 
 from job_scraper import judge, ranking, reviews
-from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
+from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash
 from job_scraper.cli import main
 from job_scraper.config import MatchingConfig
 from job_scraper.judge import JudgmentError, export_packet, import_judgment
-from job_scraper.matching import ensure_schema
+from job_scraper.matching import ensure_schema, latest_profile, profile_file, save_approved_profile
 from job_scraper.models import Job
 from job_scraper.processing import process_jobs
 from job_scraper.storage import Store
@@ -74,12 +74,7 @@ def _world(store, **jobs):
         skills=["Python", "PostgreSQL", "Kubernetes"],
         experience_months=15,
     )
-    with store.db:
-        store.db.execute(
-            "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) "
-            "VALUES (?,?,?,?)",
-            ("2026-11-06", 1, profile_hash(profile), profile_json(profile)),
-        )
+    save_approved_profile(store, profile)
     return {
         row["source_id"]: row["job_id"]
         for row in store.db.execute("SELECT source_id, job_id FROM job_sources")
@@ -204,7 +199,7 @@ def test_export_is_read_only_and_complete(store, tmp_path):
     ids = _world(store, a=INJECTED)
     snapshot = {
         t: [tuple(r) for r in store.db.execute(f"SELECT * FROM {t}")]
-        for t in ("jobs", "job_classifications", "candidate_profiles", "ai_assessments")
+        for t in ("jobs", "job_classifications", "ai_assessments")
     }
     packet = _packet(store, ids["a"], tmp_path)
     assert snapshot == {
@@ -242,7 +237,7 @@ def test_valid_file_saves_a_separate_labeled_row(store, tmp_path):
             ),
         )
     other = {
-        "profiles": [tuple(r) for r in store.db.execute("SELECT * FROM candidate_profiles")],
+        "profiles": profile_file(store).read_bytes(),
         "classes": [tuple(r) for r in store.db.execute("SELECT * FROM job_classifications")],
         "history": [tuple(r) for r in store.db.execute("SELECT * FROM job_classification_history")],
     }
@@ -258,7 +253,7 @@ def test_valid_file_saves_a_separate_labeled_row(store, tmp_path):
     assert "external API" in saved["provenance"]["privacy"]
     assert saved["score"] == done["deterministic_score"]  # deterministic cross-check kept
     assert other == {
-        "profiles": [tuple(r) for r in store.db.execute("SELECT * FROM candidate_profiles")],
+        "profiles": profile_file(store).read_bytes(),
         "classes": [tuple(r) for r in store.db.execute("SELECT * FROM job_classifications")],
         "history": [tuple(r) for r in store.db.execute("SELECT * FROM job_classification_history")],
     }
@@ -601,18 +596,10 @@ def test_a_large_experience_gap_can_make_a_judgment_ineligible(store, tmp_path):
 
 def _approve_next_profile(store):
     """A superset profile (v2 text kept, one skill added), approved after the first."""
-    row = store.db.execute(
-        "SELECT profile FROM candidate_profiles WHERE approved=1 ORDER BY version DESC LIMIT 1"
-    ).fetchone()
-    data = json.loads(row[0])
+    data = dict(latest_profile(store, approved_only=True)["profile"])
     data["skills"] = data["skills"] + ["Go"]
     newer = CandidateProfile.model_validate(data)
-    with store.db:
-        store.db.execute(
-            "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) "
-            "VALUES (?,?,?,?)",
-            ("2026-11-16", 1, profile_hash(newer), profile_json(newer)),
-        )
+    save_approved_profile(store, newer)
     return profile_hash(newer)
 
 
@@ -1062,3 +1049,146 @@ def test_a_long_description_reaches_the_judge_whole(store, tmp_path):
     assert exported["content"]["description"] == description
     texts = [item["text"] for item in _packet(store, job_id, tmp_path)["requirements"]]
     assert "Experience with PostgreSQL databases." in texts and "Kubernetes" in texts
+
+
+# ---- score-v7: judge-backed duties, skills-only postings, employer years ----------------------
+
+PLAIN_DUTY = DESCRIPTION.replace(
+    "Build and maintain Python REST APIs for our platform.",
+    "Build and maintain backend services for our platform.",
+)
+SKILLS_ONLY = """About the role
+We are a small synthetic company.
+Requirements
+Python
+Experience with PostgreSQL databases.
+"""
+EMPLOYER_YEARS = DESCRIPTION.replace(
+    "We are a small synthetic company.",
+    "We are a small synthetic company.\nFor over 30 years we've been building software for banks.",
+)
+
+
+def _saved(store):
+    return json.loads(
+        store.db.execute("SELECT result FROM ai_assessments ORDER BY id DESC").fetchone()[0]
+    )
+
+
+def _plain_duty_verdict(packet, verdict):
+    data = _verdict(packet, decision="UNVERIFIED")
+    for entry in data["requirements"]:
+        if entry["kinds"] == ["duty"]:
+            entry["verdict"] = verdict
+            entry["job_quote"] = "backend services"
+            if verdict == "unclear":
+                entry["cv_evidence"] = []
+    return data
+
+
+def test_a_plain_duty_the_judge_backs_with_a_work_quote_earns_credit(store, tmp_path):
+    ids = _world(store, a=PLAIN_DUTY)
+    packet = _packet(store, ids["a"], tmp_path)
+    import_judgment(store, CONFIG, _write(tmp_path, _plain_duty_verdict(packet, "met")))
+    backed = _saved(store)
+    duty = next(f for f in backed["referenced_findings"] if f["kind"] == "duty")
+    assert duty["match_state"] == "MATCHED"  # met, quoted from work experience
+    assert "duty_partial_from_judge_verified_quote" in duty["derived_fields"]
+    assert backed["breakdown"]["role_alignment"]["matched"] == 1
+
+    import_judgment(store, CONFIG, _write(tmp_path, _plain_duty_verdict(packet, "partial")))
+    partial = _saved(store)
+    duty = next(f for f in partial["referenced_findings"] if f["kind"] == "duty")
+    assert duty["match_state"] == "PARTIAL"
+
+    import_judgment(store, CONFIG, _write(tmp_path, _plain_duty_verdict(packet, "unclear")))
+    unclear = _saved(store)
+    duty = next(f for f in unclear["referenced_findings"] if f["kind"] == "duty")
+    assert duty["match_state"] == "UNVERIFIED"
+    assert backed["score"] > unclear["score"]
+
+
+def test_a_posting_with_skills_but_no_duties_is_scored_from_its_skills(store, tmp_path):
+    ids = _world(store, s=SKILLS_ONLY)
+    packet = _packet(store, ids["s"], tmp_path)
+    done = import_judgment(store, CONFIG, _write(tmp_path, _verdict(packet)))  # ELIGIBLE allowed
+    assert done["saved"]
+    saved = _saved(store)
+    assert saved["unscored"] is False and saved["score"] > 0
+    assert saved["breakdown"]["role_alignment"]["status"] == "not_stated"
+
+
+def test_the_employers_own_years_are_not_an_experience_minimum(store, tmp_path):
+    ids = _world(store, e=EMPLOYER_YEARS)
+    packet = _packet(store, ids["e"], tmp_path)
+    data = _verdict(packet, decision="UNVERIFIED")
+    for entry, item in zip(data["requirements"], packet["requirements"], strict=True):
+        if item["text"].startswith("For over 30 years"):
+            entry.update(
+                kinds=["exp"], verdict="not_met", job_quote="For over 30 years", cv_evidence=[]
+            )
+    import_judgment(store, CONFIG, _write(tmp_path, data))
+    saved = _saved(store)
+    years = next(f for f in saved["referenced_findings"] if f["kind"] == "exp")
+    assert years["experience_comparison"]["requirement_kind"] == "employer_history"
+    assert "years_not_asked_of_candidate" in years["derived_fields"]
+    assert any(x["reason"] == "years_not_asked_of_candidate" for x in saved["excluded_findings"])
+    row = next(r for r in ranking.build(store, CONFIG) if r["job_id"] == ids["e"])
+    assert row["final"]["reason_code"] != "experience_gap"
+
+
+def test_job_board_text_and_bare_headings_leave_the_score():
+    from job_scraper import matching
+
+    def finding(text, state):
+        return {
+            "kind": "req",
+            "text": text,
+            "match_state": state,
+            "job_evidence_id": "R001",
+            "derived_fields": [],
+        }
+
+    items = [
+        finding("python", "MATCHED"),
+        finding("Find more", "UNVERIFIED"),
+        finding("Jobs in United Kingdom on Arbeitnow", "UNVERIFIED"),
+        finding("What we offer", "UNVERIFIED"),
+        finding(".", "UNVERIFIED"),
+    ]
+    components, excluded = matching._scored_items(items, None)
+    assert [x["text"] for x in components["required_skills"]] == ["python"]
+    assert {x["reason"] for x in excluded} == {"job_board_or_heading_text"}
+    assert len(excluded) == 4
+
+
+DUTIES_ONLY = """About the role
+We are a small synthetic company.
+Responsibilities
+Build and maintain backend services for our platform.
+"""
+
+
+def test_a_duties_only_posting_with_a_backed_duty_is_scored(store, tmp_path):
+    ids = _world(store, d=DUTIES_ONLY)
+    packet = _packet(store, ids["d"], tmp_path)
+    done = import_judgment(store, CONFIG, _write(tmp_path, _plain_duty_verdict(packet, "met")))
+    assert done["saved"]
+    saved = _saved(store)
+    assert saved["unscored"] is False and saved["score"] == 100  # one met duty, work quote
+    assert saved["breakdown"]["required_skills"]["status"] == "not_stated"
+
+
+def test_a_met_duty_backed_only_by_a_project_quote_stays_half_credit(store, tmp_path):
+    ids = _world(store, a=PLAIN_DUTY)
+    packet = _packet(store, ids["a"], tmp_path)
+    data = _plain_duty_verdict(packet, "met")
+    demo = _segment(packet, "Kubernetes demo cluster", "projects[")
+    for entry in data["requirements"]:
+        if entry["kinds"] == ["duty"]:
+            entry["cv_evidence"] = [
+                {"evidence_id": demo["id"], "quote": "personal Kubernetes demo"}
+            ]
+    import_judgment(store, CONFIG, _write(tmp_path, data))
+    duty = next(f for f in _saved(store)["referenced_findings"] if f["kind"] == "duty")
+    assert duty["match_state"] == "PARTIAL"

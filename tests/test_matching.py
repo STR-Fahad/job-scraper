@@ -6,15 +6,17 @@ import pytest
 from assessing import assess
 
 from job_scraper import candidate
-from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_hash, profile_json
+from job_scraper.candidate import CandidateProfile, ProfileEntry, profile_json
 from job_scraper.config import MatchingConfig
 from job_scraper.matching import (
+    _draft_file,
     _job_input,
     approve_profile,
     candidates,
     ensure_schema,
     export_profile,
     latest_profile,
+    save_approved_profile,
 )
 from job_scraper.models import Job
 from job_scraper.processing import process_jobs
@@ -54,11 +56,7 @@ def _job(source_id="one", description=None):
 def _approve(store, tmp_path):
     ensure_schema(store)
     profile = _profile()
-    with store.db:
-        store.db.execute(
-            "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
-            ("2026-01-01", 0, profile_hash(profile), profile_json(profile)),
-        )
+    _draft_file(store).write_text(profile_json(profile), encoding="utf-8")
     review = tmp_path / "review.json"
     export_profile(store, review)
     return approve_profile(store, review)
@@ -93,13 +91,9 @@ def test_pdf_extraction_is_local_sanitized_and_has_explicit_dates(monkeypatch, t
     assert "Python" in profile.technologies
 
 
-def test_profile_approval_requires_review_and_rejects_pii(tmp_path):
+def test_profile_approval_rejects_pii(tmp_path):
     with Store(":memory:") as store:
         ensure_schema(store)
-        review = tmp_path / "initial.json"
-        review.write_text(profile_json(_profile()), encoding="utf-8")
-        with pytest.raises(ValueError, match="Import and review"):
-            approve_profile(store, review)
         _approve(store, tmp_path)
         assert latest_profile(store, approved_only=True)["approved"]
         malicious = tmp_path / "bad.json"
@@ -173,11 +167,7 @@ def test_continued_experience_keeps_one_approved_duration():
         store.upsert(_job())
         process_jobs(store)
         ensure_schema(store)
-        with store.db:
-            store.db.execute(
-                "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) VALUES (?,?,?,?)",
-                ("2026-10-27", 1, profile_hash(profile), profile_json(profile)),
-            )
+        save_approved_profile(store, profile)
         saved = assess(
             store,
             MatchingConfig(),
@@ -219,18 +209,12 @@ def test_job_only_pipeline_uses_the_skill_catalog_and_changes_no_job_data():
         store.upsert(_job(description=description))
         process_jobs(store)
         ensure_schema(store)
-        with store.db:
-            store.db.execute(
-                "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) "
-                "VALUES (?,?,?,?)",
-                ("2026-10-27", 1, profile_hash(profile), profile_json(profile)),
-            )
+        save_approved_profile(store, profile)
         tables = (
             "jobs",
             "job_sources",
             "job_classifications",
             "job_classification_history",
-            "candidate_profiles",
         )
         before = {
             name: store.db.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall()
@@ -296,3 +280,16 @@ def test_a_long_description_keeps_its_fingerprint_basis_and_is_read_whole():
         }
         expected = hashlib.sha256(json.dumps(basis, sort_keys=True, default=str).encode())
         assert fingerprint == expected.hexdigest()
+
+
+def test_the_approved_profile_is_a_file_next_to_the_database(tmp_path):
+    with Store(tmp_path / "jobs.sqlite3") as store:
+        first = save_approved_profile(store, _profile())
+        data = _profile().model_dump()
+        data["skills"] = data["skills"] + ["Go"]
+        second = save_approved_profile(store, data)
+        assert (tmp_path / "candidate-profile.json").exists()
+        assert second["version"] == 2 and second["previous_hashes"] == [first["profile_hash"]]
+        assert not store.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='candidate_profiles'"
+        ).fetchone()

@@ -194,3 +194,39 @@ def test_a_relocation_refusal_is_not_an_offer(text):
 def test_the_first_screening_step_reads_year_lines(line, status):
     job = _job(f"About the role\n{line}", restrictions={}, location=())
     assert classify(job).decisions["experience"].status == status
+
+
+# The judge decides since 2026-12-11: unforeseen employer wording may be dismissed, while a
+# line that asks the candidate for years is still refused (lines from stored postings).
+JUDGE_MAY_DISMISS = [
+    "For over 30 years we've been making award-winning games.",
+    "For more than 30 years, SonicWall has delivered a partner-first cybersecurity portfolio.",
+    "Partner in 5-6 years possible",
+    "Royal NLR has kept innovating for over 100 years.",
+    "Resulting from 5 years of collaboration between experts, Sonio uses AI to improve care.",
+    "Yanis grew from Lead Engineer to Head of Engineering over 4 years at Qonto.",
+]
+STILL_REFUSED = [
+    "6+ months of experience working with REST APIs, SQL, CSS and HTML",
+    "About 1-3 years building web applications or internal tools with Python.",
+    "Up to 5 years writing production firmware for embedded or IoT systems.",
+    "Knowledge of QA theory and prior experience in a QA position 1 year+.",
+    "Hands-on programming experience in a major language, with 2+ years writing code.",
+    "Around 2-5 years of professional engineering experience.",
+    "12 months industrial experience, for example through a placement year.",
+    "6-12 months in a high-pressure, results-driven environment",
+]
+
+
+@pytest.mark.parametrize("text", JUDGE_MAY_DISMISS)
+def test_the_judge_may_dismiss_unforeseen_employer_wording(text):
+    from job_scraper.yearlines import clearly_asks_candidate
+
+    assert not clearly_asks_candidate(text)
+
+
+@pytest.mark.parametrize("text", STILL_REFUSED + ASKED)
+def test_a_line_that_asks_the_candidate_is_still_refused(text):
+    from job_scraper.yearlines import clearly_asks_candidate
+
+    assert clearly_asks_candidate(text)

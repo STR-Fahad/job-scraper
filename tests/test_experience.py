@@ -42,6 +42,8 @@ from job_scraper.matching import (
     ensure_schema,
     export_profile,
     latest_profile,
+    profile_file,
+    save_approved_profile,
 )
 from job_scraper.processing import VERSION, classify
 from job_scraper.requirements import (
@@ -395,12 +397,9 @@ def _legacy_profile_row(store):
     stored.pop("experience_months")
     stored["experience_years"] = 1.25
     text = json.dumps(stored, sort_keys=True, ensure_ascii=False)
-    with store.db:
-        store.db.execute(
-            "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) "
-            "VALUES (?,?,?,?)",
-            ("2026-10-27", 1, profile_hash(legacy), text),
-        )
+    profile_file(store).write_text(
+        json.dumps({"version": 1, "previous_hashes": [], "profile": stored}), encoding="utf-8"
+    )
     return text
 
 
@@ -422,24 +421,13 @@ def test_reapproving_the_unchanged_profile_in_months_keeps_assessments_current(t
         assert export_profile(store, review)["experience"]["months"] == 15
         exported = json.loads(review.read_text(encoding="utf-8"))
         assert exported["experience_months"] == 15 and "experience_years" not in exported
-        stored_before = store.db.execute(
-            "SELECT profile FROM candidate_profiles WHERE version=1"
-        ).fetchone()[0]
         outcome = approve_profile(store, review)
         assert outcome["profile_hash"] == approved["profile_hash"]
         assert outcome["experience"]["source"] == "experience_months"
-        # Version 1 is byte-identical; version 2 is the new months form with the same hash.
-        assert (
-            store.db.execute("SELECT profile FROM candidate_profiles WHERE version=1").fetchone()[0]
-            == stored_before
-            == original
-        )
-        assert (
-            "experience_months"
-            in store.db.execute(
-                "SELECT profile FROM candidate_profiles WHERE version=2"
-            ).fetchone()[0]
-        )
+        # Version 2 is the months form with the same hash.
+        saved = json.loads(profile_file(store).read_text(encoding="utf-8"))
+        assert saved["version"] == 2 and "experience_months" in saved["profile"]
+        assert json.dumps(saved["profile"]) != original
         # Same hash, so nothing is stale and nothing was rewritten.
         assert ranking.build(store, CONFIG)[0]["assessment_status"] == "current"
         assert store.db.execute("SELECT * FROM ai_assessments").fetchall() == before
@@ -482,13 +470,7 @@ def test_ranking_output_is_the_same_for_equivalent_experience_values():
         with Store(":memory:") as store:
             ids = _seed(store, [_job("a"), _job("b", description="Build Python APIs. Remote.")])
             profile = CandidateProfile(skills=["Python"], **form)
-            with store.db:
-                store.db.execute("UPDATE candidate_profiles SET approved=0")
-                store.db.execute(
-                    "INSERT INTO candidate_profiles(created_at,approved,profile_hash,profile) "
-                    "VALUES (?,?,?,?)",
-                    ("2026-11-02", 1, profile_hash(profile), profile_json(profile)),
-                )
+            save_approved_profile(store, profile)
             _assess(store, ids["a"], _items(("req", M), ("exp", U), ("duty", M)))
             data = ranking.rank(store, CONFIG)
             data["approved_experience"].pop("source")
@@ -585,7 +567,7 @@ def test_the_rule_hash_separates_the_old_and_new_experience_rules():
     current = matching._rule_hash(CONFIG)
     previous = matching._rule_hash(CONFIG, scoring="score-v5", evidence="evidence-v8")
     assert current != previous
-    assert (matching.SCORING_VERSION, matching.EVIDENCE_VERSION) == ("score-v6", "evidence-v12")
+    assert (matching.SCORING_VERSION, matching.EVIDENCE_VERSION) == ("score-v7", "evidence-v12")
 
 
 def _pipeline(line, section="Requirements", approved_months=15):
