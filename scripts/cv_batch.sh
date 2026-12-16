@@ -1,0 +1,25 @@
+#!/bin/bash
+# After a collection: bring in the CVs the CV Writer finished, then queue the next batch for it.
+# Order matters: import before export, because export clears out/ files for the jobs it re-queues.
+# Pushes only the sanitized cv/ exchange files (AGENTS.md rule 5 exception). Firing the routine
+# is a separate step (RemoteTrigger run of "CV Writer"); this script never fires it.
+set -e
+cd "C:/job scraper"
+py=.venv/Scripts/python.exe
+repo=work/judging-repo
+git -C "$repo" pull -q origin main
+echo "=== CV IMPORT $(date +%T)"
+"$py" -m job_scraper cv import --apply
+echo "=== CV EXPORT $(date +%T)"
+"$py" -m job_scraper cv export
+git -C "$repo" add cv tool .gitignore
+if ! git -C "$repo" diff --cached --quiet; then
+  git -C "$repo" commit -q -m "CV batch $(date +%F)"
+  git -C "$repo" push -q origin main
+fi
+waiting=$(wc -w < "$repo/cv/queue.txt")
+if [ "$waiting" -gt 0 ]; then
+  echo "CV BATCH READY: $waiting job(s) queued, fire CV Writer"
+else
+  echo "CV BATCH: nothing queued, no need to fire CV Writer"
+fi

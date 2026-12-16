@@ -278,7 +278,7 @@ def export_batch(
         chunk_files.append(path.name)
     (repo / "README.md").write_text(README, encoding="utf-8")
     (repo / "JUDGING_RULES.md").write_text(CLOUD_RULES, encoding="utf-8")
-    (repo / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("__pycache__/\n*.pyc\n*.pdf\n*.tex\n", encoding="utf-8")
     return {
         "exported": exported,
         "refused": refused,

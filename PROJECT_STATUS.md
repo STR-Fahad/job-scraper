@@ -2,6 +2,34 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-17 — CVs after every collection, Good fit picks, Applications link (uncommitted)
+
+| Item | Result |
+|---|---|
+| Good fit | A job marked Good fit on the dashboard is exported in the next CV batch without naming it, even from To review or with a senior title (`cvcloud._picked_good_fit`). Test added. |
+| After collection | `scripts/cv_batch.sh` (new, tracked): pull judging repo → `cv import --apply` → `cv export` → commit/push sanitized `cv/`, `tool/`, `.gitignore` → prints READY or nothing queued. `work/collect_all.sh` calls it at the end. The assistant fires CV Writer on READY; the routine itself stays disabled with no schedule. Not yet run for real. |
+| Import | Skips out/ files already imported unchanged (`unchanged`), so repeat runs re-render nothing. Test added. |
+| Applications page | "CV you applied with" link when a kept copy exists. Test added. |
+| Routine prompt | Compared with `cvrules.ROUTINE_PROMPT`: identical, no update needed. The checker in the judging repo's `tool/` predates the `$` fix; the next batch push replaces it. |
+| GitHub login | STR-Fahad added to the GitHub CLI (active account; the other saved account kept, inactive). `git pull` of `work/judging-repo` now works from a non-interactive shell (checked: up to date at `48ef4ee`). |
+| Checks | `pytest -q` 1444 passed; `ruff check .` clean; `ruff format --check .` 129 formatted; `pip check` clean; `git diff --check` clean. |
+
+## 2026-12-16 — Tailored CVs end to end, CV Writer routine, cloud test (uncommitted in this repo)
+
+| Item | Result |
+|---|---|
+| Change | New `cvrules.py`, `cvcheck.py`, `cvcloud.py`, `cvstatus.py`; rewritten `cvbuild.py`; CLI `cv export|import|render|prompt`; dashboard CV line, `/jobs/<id>/cv`, `/jobs/<id>/cv/applied`, CV copy kept on Mark applied; `duplicates._relisted`; judging-repo `.gitignore` adds `*.pdf`, `*.tex`; AGENTS.md rule 5 CV exception. Tests `test_cvcheck.py`, `test_cvbuild.py`, `test_cvcloud.py`, `test_cvstatus.py`, one dashboard test, one duplicates test |
+| Number rules | `100+` = at least 100; "more than"/"over" = strictly above; "up to" ≠ "under"; approximate kept. Regression tests added. `$` before a figure no longer counts as markup (found by the cloud run) |
+| Review lines | Kept only with a quote from the bullet's own cited text; errors cannot be confirmed; states `ready` / `writer_confirmed` / `needs_review`; warnings stay in `status.json` and on the dashboard card, never in the PDF |
+| Duplicates | Canibuild 33276 and 33275: same aggregator (Remote First Jobs), identical text and location, posted 16 s apart; the detector skipped all same-source pairs. Now linked when on an aggregator and posted within an hour: 132 links added, 0 removed, after `duplicates --apply` (2,157 links; `quick_check` ok) |
+| Routine | "CV Writer" `trig_01QNr9jSeFeiQ7f3bwvwKtA7`: disabled, no schedule, manual, Sonnet 5.5, platform default effort (no effort field exists), no connectors. Judges A–E untouched |
+| Cloud test | Exported 15414 (integrations), 4132 (AI engineer), 35908 (full stack) to the judging repo (`25e6d8d`, sanitized files only); run `cse_01EQWMvyHH1uYgegtffZDS3p`: 68 s, 11 turns, 3 written, 0 failed, 5 checks (4132: 2 corrections caused by the `$` rule), 0 REVIEW lines, 0 overflows; pushed `48ef4ee`. Local import re-checked all 3 and rendered them `ready`, one page each (estimated 34.8, 34.8, 35.8 lines). Import 4 min 18 s, almost all of it the ranking rebuild; one PDF compile about 5 s. Tokens are not exposed by the run log (3 rate-limit notices, none blocking) |
+| Privacy check | Remote tree has no `.pdf`/`.tex`; no candidate name, email, phone or LinkedIn link in `cv/` (matches elsewhere are tracking links inside public postings) |
+| Judging | Offline `judgecheck` on a current verdict (10011): OK; `judge.py` in `tool/` unchanged apart from line endings |
+| Checks | `pytest -q` 1443 passed; `ruff check .` and `ruff format --check .` clean; `pip check` clean; `git diff --check` clean, new files checked too |
+| Access note | `work/judging-repo` origin is now `https://STR-Fahad@github.com/STR-Fahad/job-scraper-judging.git`: without the user name git used another saved GitHub login, which cannot see the private repo. Network git works from the user's terminal, not from a non-interactive shell |
+| Not done | Token measurement; Haiku comparison; Applications page link to the kept copy; nothing committed in the main repo |
+
 ## 2026-12-14 — Full collection, profile v4 carry-over and cloud re-judging (database and judging repo only; no code change)
 
 | Item | Result |

@@ -1102,8 +1102,9 @@ def review_queue_page(result) -> str:
 # --- My Applications -------------------------------------------------------------------
 
 
-def applications_page(listing, counts, params, page, pages, finals=None) -> str:
-    finals = finals or {}
+def applications_page(listing, counts, params, page, pages, finals=None, cvs=None) -> str:
+    """`cvs`: job ids that have a CV copy kept from when you applied."""
+    finals, cvs = finals or {}, cvs or set()
     chips = " ".join(
         f'<a href="/applications?{query({}, status=s)}">{badge("neutral", f"{s} {n}")}</a>'
         for s, n in counts["by_status"].items()
@@ -1132,7 +1133,13 @@ def applications_page(listing, counts, params, page, pages, finals=None) -> str:
         f"<br><span class='small mute'>source state, independent of your status</span></td>"
         f"<td class=small>applied {e(a['applied_on'] or '—')}<br>follow-up <b>{e(a['follow_up_on'] or '—')}</b></td>"
         f"<td class=small>{e((a['notes'] or '')[:140])}{'…' if a['notes'] and len(a['notes']) > 140 else ''}</td>"
-        f"<td><a href='/jobs/{a['job_id']}'>manage</a></td></tr>"
+        f"<td><a href='/jobs/{a['job_id']}'>manage</a>"
+        + (
+            f"<br><a class=small href='/jobs/{a['job_id']}/cv/applied'>CV you applied with</a>"
+            if a["job_id"] in cvs
+            else ""
+        )
+        + "</td></tr>"
         for a in listing["items"]
     )
     if rows:

@@ -2,7 +2,10 @@
 
 Two jobs are linked as copies when they have the same normalized company and title, come from
 different sources (a repeat inside one source is a separate posting, usually another office) and
-their descriptions overlap strongly. The copy is *linked*, never merged or deleted: it keeps its
+their descriptions overlap strongly. One exception (2026-12-16): an aggregator that lists the same
+posting twice within an hour, with identical text and location (seen on Remote First Jobs, 16
+seconds apart), is a re-listing and is linked. A repeat on a company board (Greenhouse, Ashby,
+Lever), or one posted later (possibly the role advertised again), stays separate. The copy is *linked*, never merged or deleted: it keeps its
 own row, assessments, answers and history, and the table `job_duplicates` records which job it
 folds under.
 
@@ -134,6 +137,8 @@ def _members(db) -> list[dict]:
                 "length": len(description),
                 "words": frozenset(re.findall(r"\w+", description.lower())),
                 "location": [str(x) for x in (data.get("location") or [])],
+                "text": " ".join(description.split()),
+                "posted": _when(data.get("posted_at")),
             }
         )
     return members
@@ -185,6 +190,29 @@ def _country_conflict(a, b) -> bool:
     return bool(left and right and not left & right)
 
 
+RELISTED_WITHIN = 3600  # seconds between two listings of one posting on one aggregator
+
+
+def _when(value):
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None
+
+
+def _relisted(a, b) -> bool:
+    """One aggregator listing one posting twice within an hour: same text and location, no board."""
+    return (
+        not (a["ats"] or b["ats"])
+        and bool(a["text"])
+        and a["text"] == b["text"]
+        and a["location"] == b["location"]
+        and a["posted"] is not None
+        and b["posted"] is not None
+        and abs((a["posted"] - b["posted"]).total_seconds()) <= RELISTED_WITHIN
+    )
+
+
 def find_links(db) -> tuple[list[dict], dict]:
     """(links, stats) for the active jobs in `db`. Pure: reads only."""
     groups = defaultdict(list)
@@ -201,7 +229,7 @@ def find_links(db) -> tuple[list[dict], dict]:
             target = None
             if not member["protected"]:
                 for chosen in canonical:
-                    if member["sources"] & chosen["sources"]:
+                    if member["sources"] & chosen["sources"] and not _relisted(member, chosen):
                         continue  # same source: another posting, not a copy
                     score = similarity(member["words"], chosen["words"])
                     if score < MIN_SIMILARITY:

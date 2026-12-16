@@ -126,6 +126,21 @@ def main(argv=None):
     matching.add_argument("--limit", type=positive_int)
     matching.add_argument("--job-id", type=int)
     matching.add_argument("--include-history", action="store_true")
+    tailored = sub.add_parser("cv", help="Tailored CVs: export jobs, import, render, prompt")
+    tailored.add_argument("action", choices=["export", "import", "render", "prompt"])
+    tailored.add_argument("--file", type=Path, help="render: the cv-v1 JSON to check and typeset")
+    tailored.add_argument(
+        "--repo",
+        type=Path,
+        default=Path("work/judging-repo"),
+        help="export/import: the exchange folder (the judging repo, or a local folder)",
+    )
+    tailored.add_argument("--jobs", default="", help="export: comma-separated job ids")
+    tailored.add_argument(
+        "--include-review", action="store_true", help="export: also To review jobs"
+    )
+    tailored.add_argument("--limit", type=positive_int, default=10)
+    tailored.add_argument("--apply", action="store_true", help="import: render accepted CVs")
     ranking = sub.add_parser("rank", help="Rank current assessments locally; no API requests")
     ranking.add_argument("action", choices=["list", "explain", "queue"])
     ranking.add_argument("--job-id", type=int)
@@ -287,6 +302,7 @@ def main(argv=None):
         profile,
         matching,
         ranking,
+        tailored,
         review,
         override,
         feedback_cmd,
@@ -354,6 +370,27 @@ def main(argv=None):
                 job_ids=[int(x) for x in args.jobs.split(",") if x.strip()],
             )
             print(json.dumps(result, indent=2, default=str))
+            return 0
+        if args.command == "cv" and args.action != "render":
+            from . import cvcloud, cvrules
+
+            if args.action == "prompt":
+                print(cvrules.ROUTINE_PROMPT)
+            elif args.action == "export":
+                result = cvcloud.export_cv_batch(
+                    settings.database,
+                    settings.matching,
+                    args.repo,
+                    job_ids=[int(x) for x in args.jobs.split(",") if x.strip()],
+                    include_review=args.include_review,
+                    limit=args.limit,
+                )
+                print(json.dumps(result, indent=2, default=str))
+            else:
+                report = cvcloud.import_cvs(
+                    settings.database, settings.matching, args.repo, apply=args.apply
+                )
+                print(cvcloud.render_report(report))
             return 0
         if args.command == "judging-import":
             report = import_verdicts(
@@ -478,6 +515,12 @@ def main(argv=None):
                                 file=sys.stderr,
                             )
                             return 1
+                elif args.command == "cv":
+                    from .cvbuild import render_job
+
+                    if args.file is None:
+                        raise ValueError("cv render requires --file")
+                    output = render_job(store, settings.matching, args.file)
                 elif args.command == "rank":
                     if args.action == "explain":
                         if args.job_id is None:

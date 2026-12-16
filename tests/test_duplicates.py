@@ -70,6 +70,19 @@ def test_a_repeat_inside_one_source_or_a_different_role_is_not_a_copy(tmp_path):
     assert found == {}
 
 
+def test_an_aggregator_listing_the_same_posting_twice_is_linked(tmp_path):
+    with Store(tmp_path / "jobs.sqlite3") as store:
+        at = "2026-12-06T09:01:37Z"
+        first = add(store, "remotefirstjobs", "r1", posted_at=at)
+        again = add(store, "remotefirstjobs", "r2", posted_at="2026-12-06T09:01:53Z")
+        add(store, "remotefirstjobs", "r3", location=["Berlin"], posted_at=at)  # another place
+        add(store, "remotefirstjobs", "r4", description=BODY + " Second team.", posted_at=at)
+        add(store, "remotefirstjobs", "r5", posted_at="2026-12-20T09:00:00Z")  # weeks later
+        add(store, "remotefirstjobs", "r6")  # no date: cannot tell
+        found, _ = links(store)
+    assert found == {again: first}
+
+
 def test_a_job_you_answered_or_applied_on_is_never_folded_away(tmp_path):
     path = tmp_path / "jobs.sqlite3"
     with Store(path) as store:

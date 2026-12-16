@@ -397,6 +397,36 @@ def _list(title, lines) -> str:
     return f"<div><h4>{e(title)}</h4><ul>{''.join(f'<li>{e(x)}</li>' for x in lines)}</ul></div>"
 
 
+def _cv_line(item) -> str:
+    """One line on the tailored CV: its state, a download link and what still needs checking."""
+    cv = item.get("cv")
+    if not cv:
+        return ""
+    job_id = item["job_id"]
+    parts = [f"<b>{e(cv['label'])}</b>"]
+    if cv.get("pdf"):
+        parts.append(f'<a href="/jobs/{job_id}/cv">Download CV</a>')
+        if cv.get("open_warnings"):
+            parts.append(f"{len(cv['open_warnings'])} claim(s) for you to check")
+        if cv.get("writer_confirmed"):
+            parts.append(f"{len(cv['writer_confirmed'])} kept by the writer, not verified")
+    if cv.get("why"):
+        parts.append(e("; ".join(cv["why"])))
+    if cv.get("errors"):
+        parts.append(e(_short("; ".join(cv["errors"]), 160)))
+    if cv.get("applied_copies"):
+        parts.append(f'<a href="/jobs/{job_id}/cv/applied">CV you applied with</a>')
+    notes = ""
+    pending = {
+        **cv.get("open_warnings", {}),
+        **{k: v["warning"] for k, v in cv.get("writer_confirmed", {}).items()},
+    }
+    if pending:
+        rows = "".join(f"<li>{e(k)}: {e(v)}</li>" for k, v in list(pending.items())[:8])
+        notes = f'<ul class="small mute">{rows}</ul>'
+    return f'<p class="small">{" · ".join(parts)}</p>{notes}'
+
+
 def _card(item, csrf, next_path, view) -> str:
     applied_tab = view == "APPLIED"
     detail, application = item["detail"], item["application"]
@@ -454,6 +484,7 @@ def _card(item, csrf, next_path, view) -> str:
         f'<div class="two">{_list("Evidence in your CV", detail["strengths"])}'
         f"{_list('Not shown in your CV', detail['gaps'])}</div>"
         f'<div class="chips">{chips}</div>'
+        f"{_cv_line(item)}"
         f"{_answer_form(item, csrf, next_path)}"
         f'<p class="small links"><a href="/jobs/{item["job_id"]}">Full details and notes</a> · '
         f"{link_url(item['source_url'], 'Open posting')} · {link_url(item['application_url'], 'Apply link')}"

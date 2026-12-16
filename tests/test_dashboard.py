@@ -777,3 +777,45 @@ def test_applied_cards_offer_the_next_stage_and_rejected(current, forward, rejec
     if forward:
         assert f'value="{forward}"' in html
     assert ('value="REJECTED"' in html) is rejected
+
+
+def test_cv_download_status_and_the_copy_kept_on_applied(env):
+    from job_scraper import cvrules, cvstatus
+
+    app, path, assessed = env
+    snapshot, _ = app.cache.current()
+    row = snapshot.by_id[assessed]
+    with Store(path) as store:
+        now = cvstatus.inputs(
+            store, assessed, eligibility=row["eligibility"], lifecycle=row["lifecycle"]
+        )
+    folder = path.parent / "cvs" / str(assessed)
+    folder.mkdir(parents=True)
+    (folder / "CV_Askable.pdf").write_bytes(b"%PDF sent")
+    (folder / "status.json").write_text(
+        json.dumps(
+            {
+                "state": "needs_review",
+                "job_fingerprint": now["fingerprint"],
+                "profile_hash": now["profile_hash"],
+                "rules_version": cvrules.RULES_VERSION,
+                "pdf": "CV_Askable.pdf",
+                "open_warnings": {"Software Engineer 1.1:strong_verb:led": "'led' is stronger"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    _, _, page = call(app, "GET", "/?d=UNVERIFIED")
+    assert "CV needs your review" in page and f'href="/jobs/{assessed}/cv"' in page
+    assert "strong_verb:led" in page  # the claim to check is listed, never printed in the PDF
+    status, headers, body = call(app, "GET", f"/jobs/{assessed}/cv")
+    assert status == 200 and headers["Content-Type"] == "application/pdf" and body == "%PDF sent"
+    assert "CV_Askable.pdf" in headers["Content-Disposition"]
+    _, headers, _ = post(app, f"/jobs/{assessed}/status", {"status": "APPLIED", "next": "/"})
+    assert "kept" in headers["Location"]
+    (folder / "CV_Askable.pdf").write_bytes(b"%PDF regenerated later")
+    _, _, sent = call(app, "GET", f"/jobs/{assessed}/cv/applied")
+    assert sent == "%PDF sent"
+    listing = call(app, "GET", "/applications")[2]
+    assert f"/jobs/{assessed}/cv/applied" in listing  # the kept copy, linked from My Applications
+    assert call(app, "GET", "/jobs/999999/cv")[0] == 404

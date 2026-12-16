@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
-from .. import feedback, ranking, reviews, tracking
+from .. import cvstatus, feedback, ranking, reviews, tracking
 from ..config import MatchingConfig
 from ..storage import Store
 from ..syncstatus import SyncStatus
@@ -152,6 +152,8 @@ class Dashboard:
                 result = focus.build(
                     snapshot, tracking.statuses_by_job(db), query, feedback.latest(db)
                 )
+                for item in result["items"]:
+                    item["cv"] = self.cv_view(data.ReadStore(db), item)
                 result["freshness"] = focus.freshness(
                     db, Path(self.database).parent / "link_sync.log"
                 )
@@ -199,11 +201,82 @@ class Dashboard:
             db.close()
         return self.error_page(404, "Page not found.")
 
+    def cv_view(self, store, row) -> dict | None:
+        """The job's tailored-CV state for a card; None when it cannot be worked out."""
+        try:
+            now = cvstatus.inputs(
+                store,
+                row["job_id"],
+                eligibility=row["eligibility"],
+                lifecycle=row["lifecycle"],
+                database=self.database,
+            )
+        except (TypeError, KeyError, ValueError, sqlite3.Error):
+            return None
+        return cvstatus.view(cvstatus.cv_root(self.database), row["job_id"], **now)
+
+    def cv_file(self, job_id, snapshot, which):
+        """Send the current CV (`cv`) or the copy kept with the application (`applied`)."""
+        root = cvstatus.cv_root(self.database)
+        if which == "applied":
+            pdf = cvstatus.latest_applied(root, job_id)
+        else:
+            row = snapshot.by_id.get(job_id)
+            db = self.ro()
+            try:
+                now = (
+                    cvstatus.inputs(
+                        data.ReadStore(db),
+                        job_id,
+                        eligibility=row["eligibility"],
+                        lifecycle=row["lifecycle"],
+                        database=self.database,
+                    )
+                    if row
+                    else None
+                )
+            finally:
+                db.close()
+            pdf = cvstatus.current_file(root, job_id, **now) if now else None
+        if pdf is None:
+            return self.error_page(404, "No current CV for this job.")
+        headers = [h for h in HEADERS if h[0] != "Content-Type"] + [
+            ("Content-Type", "application/pdf"),
+            ("Content-Disposition", f'attachment; filename="{pdf.name}"'),
+        ]
+        return STATUS_TEXT[200], headers, pdf.read_bytes()
+
+    def keep_cv(self, store, job_id, applied_on) -> str:
+        """Freeze the CV sent with this application; a later regeneration never replaces it."""
+        snapshot, _ = self.cache.current()
+        row = snapshot.by_id.get(job_id) if snapshot else None
+        if not row:
+            return "No CV copy kept (job not loaded)."
+        try:
+            now = cvstatus.inputs(
+                store,
+                job_id,
+                eligibility=row["eligibility"],
+                lifecycle=row["lifecycle"],
+                database=self.database,
+            )
+            kept = cvstatus.archive_for_application(
+                cvstatus.cv_root(self.database), job_id, applied_on=applied_on, **now
+            )
+        except (OSError, KeyError, ValueError, sqlite3.Error) as exc:
+            return f"The CV copy could not be kept ({type(exc).__name__})."
+        return (
+            "The current CV was kept with this application." if kept else "No current CV to keep."
+        )
+
     def job(self, path, snapshot, query, banner):
         try:
             job_id = int(path.split("/")[2])
         except (IndexError, ValueError):
             return self.error_page(404, "Job not found.")
+        parts = path.strip("/").split("/")
+        if len(parts) >= 3 and parts[2] == "cv":
+            return self.cv_file(job_id, snapshot, parts[3] if len(parts) > 3 else "cv")
         detail = data.job_detail(self.database, self.matching, snapshot, job_id)
         if detail is None:
             return self.error_page(404, f"No job with id {job_id}.")
@@ -261,8 +334,10 @@ class Dashboard:
             for a in listing["items"]
             if snapshot and a["job_id"] in snapshot.by_id
         }
+        root = cvstatus.cv_root(self.database)
+        cvs = {a["job_id"] for a in listing["items"] if cvstatus.latest_applied(root, a["job_id"])}
         body = render.applications_page(
-            listing, tracking.counts(db), params, page, pages, finals=finals
+            listing, tracking.counts(db), params, page, pages, finals=finals, cvs=cvs
         )
         return self.page("My Applications", "applications", body, query, banner)
 
@@ -319,7 +394,10 @@ class Dashboard:
                     applied_on=form.get("applied_on"),
                     note=form.get("note"),
                 )
-                return f"Status is {result['status']}." if result["changed"] else "No change."
+                message = f"Status is {result['status']}." if result["changed"] else "No change."
+                if result["changed"] and result["status"] == "APPLIED":
+                    message += " " + self.keep_cv(store, job_id, result.get("applied_on"))
+                return message
             if action == "fit":
                 snapshot, _ = self.cache.current()
                 row = (snapshot.by_id.get(job_id) if snapshot else None) or {}

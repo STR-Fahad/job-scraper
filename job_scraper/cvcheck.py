@@ -1,0 +1,714 @@
+"""Check a written tailored CV (`cv-v1`) against the approved profile, with no LaTeX and no template.
+
+The same function runs in the cloud writer (`python -m job_scraper.cvcheck --repo . N`, on the
+files `cvcloud` exports) and on this computer before anything is rendered. It needs only the
+sanitized profile, the job's brief and `layout.json` (titles, headings, skill categories and the
+line budget read from the user's `main.tex`; no contact details).
+
+What code can settle is an ERROR: wrong ids or evidence boundaries, numbers, qualifiers, units and
+magnitudes absent from the cited lines, tool names absent from them, invented outcomes, headings and
+skill categories outside the approved lists, internal notes, first person, markup, contact details,
+duplicates, length. What only reading can settle is a REVIEW line (a strong verb, a number used for
+another measure, a near-duplicate): the writer rewords it, or keeps it by listing its id in
+`reviewed_warnings` with the cited words that support it. That is the writer's own reading, not a
+verification; the user sees every kept one, and an error can never be confirmed away. Passing this check does not prove a CV is true; it proves the listed
+mechanical properties.
+"""
+
+import json
+import math
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .candidate import EMAIL, PHONE, URL
+from .evidence import ALIAS_TO_SKILL, SKILL_ALIASES, build_segments, technology_mentions
+
+SCHEMA = "cv-v1"
+
+
+class CVError(ValueError):
+    """Nothing was written; `reasons` lists every problem found."""
+
+    def __init__(self, reasons: list[str]):
+        self.reasons = reasons
+        super().__init__("; ".join(reasons))
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Bullet(_Strict):
+    text: str = Field(min_length=1, max_length=420)
+    sources: list[str] = Field(min_length=1, max_length=6)
+
+
+class Group(_Strict):
+    heading: str = Field(default="", max_length=60)
+    bullets: list[Bullet] = Field(min_length=1, max_length=8)
+
+
+class Role(_Strict):
+    title: str  # the job title exactly as the template writes it
+    groups: list[Group] = Field(min_length=1, max_length=5)
+
+
+class Project(_Strict):
+    name: str = Field(min_length=1, max_length=90)
+    tech: list[str] = Field(min_length=1, max_length=9)
+    bullets: list[Bullet] = Field(min_length=1, max_length=4)
+
+
+class Skills(_Strict):
+    category: str = Field(min_length=1, max_length=40)
+    items: list[str] = Field(min_length=1, max_length=20)
+
+
+class ReviewedWarning(_Strict):
+    """A REVIEW line the writer kept after rereading the cited text; not an independent check."""
+
+    id: str = Field(min_length=3, max_length=200)
+    evidence: str = Field(min_length=12, max_length=400)  # verbatim from the bullet's cited text
+
+
+class CVContent(_Strict):
+    schema_version: str = Field(alias="schema", pattern=r"^cv-v1$")
+    job_id: int
+    job_fingerprint: str
+    profile_hash: str
+    pages: int = Field(default=1, ge=1, le=2)  # the writer's call for this job
+    experience: list[Role] = Field(min_length=1)
+    projects: list[Project] = Field(min_length=1, max_length=6)
+    skills: list[Skills] = Field(min_length=1, max_length=10)
+    # REVIEW lines the writer kept, each with the cited words that support it (optional, additive).
+    reviewed_warnings: list[ReviewedWarning] = Field(default_factory=list, max_length=40)
+
+
+@dataclass
+class Report:
+    errors: list[str] = field(default_factory=list)
+    warnings: dict[str, str] = field(default_factory=dict)  # id -> message
+    cited: dict[str, str] = field(default_factory=dict)  # warning id -> the text it was checked on
+    estimated_lines: float = 0.0
+    confirmed: dict[str, dict] = field(default_factory=dict)  # writer-confirmed, with evidence
+
+    def open_warnings(self) -> dict[str, str]:
+        """Warnings the writer has not confirmed with a quote (all of them before `confirm`)."""
+        return {k: v for k, v in self.warnings.items() if k not in self.confirmed}
+
+    def confirm(self, reviewed: list) -> None:
+        """Accept the writer's confirmations that quote the warning's own cited text.
+
+        Only REVIEW lines can be confirmed: an error id is not a warning and stays an error. A
+        confirmation is the writer's reading, kept apart from checks code could make."""
+        for item in reviewed:
+            if item.id not in self.warnings:
+                continue  # an error, or a warning that no longer applies
+            cited = _fold(self.cited.get(item.id, ""))
+            if len(_fold(item.evidence)) < 12 or _fold(item.evidence) not in cited:
+                self.errors.append(f"{item.id}: confirmation_evidence_not_in_cited_text")
+                continue
+            self.confirmed[item.id] = {"warning": self.warnings[item.id], "evidence": item.evidence}
+
+
+def read_content(path: Path) -> CVContent:
+    try:
+        return CVContent.model_validate(json.loads(Path(path).read_text(encoding="utf-8")))
+    except (OSError, ValueError, ValidationError) as error:
+        raise CVError([f"unreadable_cv_file: {error}"]) from None
+
+
+# --- text helpers --------------------------------------------------------------------------
+
+
+def plain(text: str) -> str:
+    return text.replace("**", "")
+
+
+def _fold(text: str) -> str:
+    return " ".join(plain(text).casefold().split())
+
+
+def _has(haystack: str, term: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(_fold(term))}(?!\w)", haystack) is not None
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z][a-z0-9+#'-]*(?:\.[a-z0-9]+)*", _fold(text))
+
+
+# --- numbers -------------------------------------------------------------------------------
+
+# Bounds are kept apart: "100+" and "at least 100" mean 100 or more; "more than 100" and "over 100"
+# mean strictly above 100. The same split holds below ("up to" versus "under").
+AT_LEAST = ("at least", "a minimum of", "minimum of", "upwards of")
+MORE_THAN = ("more than", "over", "in excess of", "above")
+AT_MOST = ("up to", "at most", "a maximum of", "maximum of")
+LESS_THAN = ("under", "less than", "fewer than", "below")
+APPROX = ("approximately", "approx.", "about", "around", "roughly", "nearly", "~", "≈")
+SMALL = {
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30,
+    "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}  # fmt: skip
+SCALES = {"hundred": 100, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
+MAGNITUDES = ("dozens", "hundreds", "thousands", "millions", "billions", "trillions")
+SPELLED = re.compile(
+    r"\b(?:"
+    + "|".join([*SMALL, *SCALES])
+    + r")(?:[\s-]+(?:"
+    + "|".join([*SMALL, *SCALES])
+    + r"))*\b",
+    re.I,
+)
+COMPARATIVES = {"times", "faster", "slower", "more", "less", "higher", "lower", "better", "total"}
+STOP = {"the", "and", "for", "with", "from", "into", "across", "of", "to", "in", "a", "an", "by"}
+
+
+@dataclass
+class Claim:
+    raw: str
+    value: float
+    qualifier: str | None  # lower, upper, approx
+    unit: str | None  # percent, multiple
+    after: list[str]  # the words that follow, for the context check
+    near: set[str]  # words around it, for matching a cited claim's context
+
+
+def _qualifier(before: str, plus: bool, after: str = "") -> str | None:
+    """at_least, more_than, at_most, less_than or approx; None for an exact figure."""
+    if plus or re.match(r"\s?or (?:more|above|higher)\b", after, re.I):
+        return "at_least"
+    if re.match(r"\s?or (?:less|fewer|below)\b", after, re.I):
+        return "at_most"
+    tail = before.casefold().rstrip()
+    groups = (
+        ("at_least", AT_LEAST),
+        ("more_than", MORE_THAN),
+        ("at_most", AT_MOST),
+        ("less_than", LESS_THAN),
+        ("approx", APPROX),
+    )
+    for name, words in groups:
+        if any(re.search(rf"(?<![\w]){re.escape(w)}$", tail) for w in words):
+            return name
+    return None
+
+
+def _stems(words) -> set[str]:
+    return {w[:5] for w in words if w not in STOP and len(w) > 2}
+
+
+def _claim(text, start, end, value, raw, plus=False, unit=None) -> Claim:
+    clause = re.split(r"[,;:()]|\.\s", text[end : end + 60])[0]
+    after = [w for w in _words(clause) if w not in STOP and w not in COMPARATIVES][:2]
+    near = _stems(_words(text[max(0, start - 50) : end + 70]))
+    qualifier = _qualifier(text[max(0, start - 20) : start], plus, text[end : end + 12])
+    return Claim(raw, value, qualifier, unit, after, near)
+
+
+def claims(text: str) -> list[Claim]:
+    """Every number a text states: digits (100+, 30K+, 1,000, 2.66%, 5×) and spelled-out ones."""
+    text = plain(text)
+    found = []
+    for hit in re.finditer(r"(?<![\w.#])\d[\d,]*(?:\.\d+)?", text):
+        raw, end = hit.group().rstrip(",."), hit.start() + len(hit.group().rstrip(",."))
+        rest = text[end:]
+        scale = re.match(r"\s?([kKmM])(?![A-Za-z])", rest)
+        if scale:
+            end += scale.end()
+            rest = text[end:]
+        elif re.match(r"\.?[A-Za-z_]", rest) and not re.match(r"(?:x|×)(?![A-Za-z0-9])", rest):
+            continue  # part of a name or version: 7.x, 2nd, 3D
+        tail = re.match(r"\s?(\+)?\s?(%|×|x(?![A-Za-z0-9])|times\b|percent\b)?\s?(\+)?", rest)
+        plus = bool(tail.group(1) or tail.group(3))
+        unit = tail.group(2)
+        unit = (
+            "percent"
+            if unit in ("%", "percent")
+            else "multiple"
+            if unit in ("×", "x", "times")
+            else None
+        )
+        try:
+            value = float(raw.replace(",", ""))
+        except ValueError:
+            continue
+        if scale:
+            value *= {"k": 1_000, "m": 1_000_000}[scale.group(1).lower()]
+        found.append(_claim(text, hit.start(), end + tail.end(), value, raw, plus, unit))
+    for hit in SPELLED.finditer(text):
+        total, current = 0, 0
+        for word in re.split(r"[\s-]+", hit.group().casefold()):
+            if word in SMALL:
+                current += SMALL[word]
+            elif word == "hundred":
+                current = max(current, 1) * 100
+            else:
+                total += max(current, 1) * SCALES[word]
+                current = 0
+        value = total + current
+        rest = text[hit.end() :]
+        unit = "multiple" if re.match(r"\s?times\b", rest) else None
+        unit = "percent" if re.match(r"\s?percent\b", rest) else unit
+        found.append(_claim(text, hit.start(), hit.end(), value, hit.group(), False, unit))
+    return found
+
+
+def number_problems(text: str, cited: str, where: str, report: Report) -> None:
+    mine, theirs = claims(text), claims(cited)
+    for claim in mine:
+        same = [c for c in theirs if math.isclose(c.value, claim.value)]
+        if not same:
+            report.errors.append(f"{where}: number_not_in_source '{claim.raw}'")
+            continue
+        same_unit = [c for c in same if c.unit == claim.unit]
+        if not same_unit:
+            report.errors.append(f"{where}: number_measure_changed '{claim.raw}'")
+            continue
+        fits = [
+            c
+            for c in same_unit
+            if c.qualifier == claim.qualifier
+            or (claim.qualifier == "approx" and c.qualifier is None)
+        ]
+        if not fits:
+            source = same_unit[0].qualifier
+            code = (
+                "qualifier_dropped"
+                if claim.qualifier is None
+                else "qualifier_added"
+                if source is None
+                else "qualifier_changed"
+            )
+            mine = claim.qualifier or "exact"
+            report.errors.append(
+                f"{where}: {code} '{claim.raw}' (source: {source or 'exact'}, here: {mine})"
+            )
+            continue
+        if claim.after and not any(_stems(claim.after) & c.near for c in fits):
+            report.warnings[f"{where}:number_context:{claim.raw}"] = (
+                f"'{claim.raw} {' '.join(claim.after)}': check the number measures the same thing "
+                "as in the cited line"
+            )
+    low = _fold(cited)
+    for word in MAGNITUDES:
+        if _has(_fold(text), word) and not _has(low, word):
+            report.errors.append(f"{where}: magnitude_not_in_source '{word}'")
+
+
+# --- names, verbs, outcomes ----------------------------------------------------------------
+
+# Named tools that job postings ask for but the profile may lack (lowercase spellings count too).
+KNOWN_TECH = (
+    "Java", "Spring", "Spring Boot", "Kafka", "Kubernetes", "k8s", "Terraform", "Ansible",
+    "GraphQL", "gRPC", "RabbitMQ", "Celery", "Django", "Flask", "FastAPI", "Angular", "Vue",
+    "Vue.js", "Next.js", "Nuxt", "Svelte", "Swift", "Kotlin", "Rust", "Scala", "C#", ".NET",
+    "Laravel", "Symfony", "Spark", "Hadoop", "Airflow", "Snowflake", "BigQuery", "Databricks",
+    "dbt", "GCP", "Google Cloud", "Azure", "DynamoDB", "Cassandra", "Elixir", "Phoenix",
+    "Erlang", "Jenkins", "Helm", "Prometheus", "Grafana", "Datadog", "Flutter", "Dart",
+    "Unity", "Unreal", "Solidity", "Pinecone", "LlamaIndex", "Kinesis", "SQS", "SNS", "ECS",
+    "EKS", "EC2", "CloudFormation", "Pulumi", "OpenShift", "Nginx", "Oracle", "SQL Server",
+    "MSSQL", "Cobol", "Perl", "Haskell", "Clojure", "Julia", "MATLAB", "Salesforce", "SAP",
+    "Shopify", "Magento", "Webflow", "Zapier", "Vertex AI", "SageMaker", "Bedrock",
+    "Anthropic", "Claude API", "MLflow", "Kubeflow", "Ray", "vLLM", "CUDA", "Triton",
+)  # fmt: skip
+GENERIC_SKILL_WORDS = {
+    "webhooks", "embeddings", "authentication", "authorization", "transformers", "gan", "vae",
+    "xai", "nlp", "ner", "fine-tuning", "rag", "llms", "linux",
+}  # fmt: skip
+CASE_SENSITIVE = {
+    "Go",
+    "Expo",
+    "Cursor",
+    "Joi",
+    "Argo",
+    "Ray",
+    "Unity",
+    "Dart",
+    "Phoenix",
+    "Spring",
+}
+STRONG_VERBS = re.compile(
+    r"\b(led|lead|leading|architected|owned|owning|directed|spearheaded|managed|oversaw|"
+    r"oversee|headed|championed|pioneered|drove|founded|launched|single-handedly)\b",
+    re.I,
+)
+WEAK_MARKERS = re.compile(
+    r"\b(assisted|supported|helped|contributed|contributing|participated|shadowed|team)\b", re.I
+)
+SCOPE_WORDS = re.compile(
+    r"\b(entire|all|every|company-wide|organization-wide|organisation-wide|sole|solely|"
+    r"independently|end-to-end)\b",
+    re.I,
+)
+OUTCOMES = {
+    "improvement": r"improv|boost|faster|speed(?:ed|ing)? up|accelerat|enhanc",
+    "reduction": r"reduc|\bcut|lower(?:ed|ing)\b|decreas|\bsav(?:ed|ing|ings)\b|minimi|eliminat|"
+    r"prevent|halv",
+    "growth": r"increas|\bgrew\b|\bgrow|doubl|tripl|\braised?\b",
+}
+STYLE_WORDS = re.compile(
+    r"\b(delve|tapestry|testament|showcas\w*|pivotal|seamless\w*|cutting-edge|world-class|"
+    r"leverag\w*|spearhead\w*|synerg\w*|passionate|results-driven|proven track record|"
+    r"groundbreaking|game-chang\w*|state-of-the-art|innovative|dynamic|fostered|robust|"
+    r"successfully|effectively|various|utiliz\w*)\b",
+    re.I,
+)
+SHALLOW_ING = re.compile(
+    r",\s*(ensuring|enabling|driving|highlighting|underscoring|showcasing|reflecting|"
+    r"demonstrating|fostering|empowering|resulting in)\b",
+    re.I,
+)
+INTERNAL_NOTES = re.compile(
+    r"\(?\bsources?:|github repo|private repo|\bcommits?\b|pull requests? #|\bPRs? #|"
+    r"collaborator|\bREADME\b|AGENTS\.md|CLAUDE\.md|with (?:claude|codex|chatgpt|copilot)|"
+    r"(?:claude|codex|chatgpt)'?s? assistance|\bP-[0-9a-f]{12}\b|profile hash|fingerprint",
+    re.I,
+)
+FIRST_PERSON = re.compile(r"\b(I|I'm|I've|me|my|mine|we|our|ours|us)\b")
+RESIDUE = re.compile(
+    r"\b(here is|here's|as an ai|i hope|let me know|certainly|great question|in summary|"
+    r"this cv|this resume)\b",
+    re.I,
+)
+# `$` is allowed only before a figure ($64.9); anywhere else it would start LaTeX maths.
+MARKUP = re.compile(r"`|__|\\|<[a-z/]|\[[^\]]*\]\(|^#|\$(?!\d)|(?<!\*)\*(?!\*)", re.M)
+PROFICIENCY = re.compile(
+    r"\b(expert|advanced|proficient|mastery|master|specialist|fluent|senior|guru|ninja)\b", re.I
+)
+
+
+def _one_term_in(term: str, text: str) -> bool:
+    if term in CASE_SENSITIVE:
+        return re.search(rf"(?<![\w.]){re.escape(term)}(?![\w])", plain(text)) is not None
+    return _has(_fold(text), term)
+
+
+def _term_in(term: str, text: str) -> bool:
+    """`term` or one of its known spellings (TS for TypeScript, RESTful APIs for REST APIs)."""
+    canonical = ALIAS_TO_SKILL.get(term.casefold())
+    spellings = {term, *(SKILL_ALIASES.get(canonical, ()))} if canonical else {term}
+    if term.casefold().startswith("restful"):
+        spellings |= set(SKILL_ALIASES["rest api"])
+    return any(_one_term_in(s, text) for s in spellings if len(s) > 2 or s == term)
+
+
+def tool_terms(profile: dict, posting: list[str] | tuple = ()) -> list[str]:
+    """Tool and product names a bullet may only use when its cited lines name them."""
+    terms = set(KNOWN_TECH) | {t for t in posting if t}
+    for item in [*profile.get("skills", []), *profile.get("technologies", [])]:
+        named = len(item.split()) == 1 or re.search(r"[0-9.+#/]|[a-z][A-Z]|[A-Z]{2}", item)
+        if named and item.casefold() not in GENERIC_SKILL_WORDS:
+            terms.add(item)
+    return sorted(terms, key=len, reverse=True)
+
+
+def _names(text: str) -> set[str]:
+    """Capitalised or oddly shaped words (a sentence's first word only when its shape says so)."""
+    found = {hit.group() for hit in technology_mentions(text)}
+    for sentence in re.split(r"(?<=[.;:])\s+", plain(text)):
+        words = re.findall(r"[A-Za-z][A-Za-z0-9+#]*(?:[.'’-][A-Za-z0-9+#]+)*", sentence)
+        for index, word in enumerate(words):
+            shaped = any(c.isupper() for c in word[1:]) or any(c in "+#0123456789" for c in word)
+            if shaped or (index and word[0].isupper()):
+                found.add(word)
+    return {re.sub(r"['’]s$", "", word) for word in found}
+
+
+def claim_problems(text: str, cited: str, where: str, terms, report: Report) -> None:
+    """Every claim check for one bullet against the text it cites."""
+    number_problems(text, cited, where, report)
+    low = _fold(cited)
+    used = set()
+    for term in terms:
+        if _term_in(term, text) and not _term_in(term, cited):
+            if not any(term.casefold() in u.casefold() for u in used):
+                report.errors.append(f"{where}: tool_not_in_source '{term}'")
+            used.add(term)
+    for name in sorted(_names(text)):
+        folded = _fold(name)
+        if any(folded in u.casefold() for u in used):
+            continue
+        if not (_has(low, folded) or _has(low, folded.removesuffix("s")) or folded in low):
+            report.errors.append(f"{where}: name_not_in_source '{name}'")
+    for family, pattern in OUTCOMES.items():
+        if re.search(pattern, _fold(text)) and not re.search(pattern, low):
+            report.errors.append(f"{where}: outcome_not_in_source ({family})")
+    for hit in {m.group().casefold() for m in STRONG_VERBS.finditer(plain(text))}:
+        if re.search(rf"\b{hit[:4]}", low):
+            continue
+        if WEAK_MARKERS.search(cited):
+            report.errors.append(
+                f"{where}: ownership_raised '{hit}' (the source says it assisted or supported)"
+            )
+        else:
+            report.warnings[f"{where}:strong_verb:{hit}"] = (
+                f"'{hit}' is stronger than the cited text; confirm it states this ownership"
+            )
+    for hit in {m.group().casefold() for m in SCOPE_WORDS.finditer(plain(text))}:
+        if not _has(low, hit):
+            report.warnings[f"{where}:scope:{hit}"] = f"'{hit}' widens the scope of the source"
+    for hit in {m.group().casefold() for m in STYLE_WORDS.finditer(plain(text))}:
+        if not _has(low, hit):
+            report.warnings[f"{where}:style:{hit}"] = f"'{hit}' reads as filler or praise"
+    hit = SHALLOW_ING.search(plain(text))
+    if hit and not _has(low, hit.group(1)):
+        report.warnings[f"{where}:ing_ending"] = f"', {hit.group(1)} ...' implies a result"
+
+
+def is_phone(text: str) -> bool:
+    """A phone-shaped run of at least 10 digits (a year range such as 2023-2024 is not one)."""
+    return any(sum(c.isdigit() for c in m.group()) >= 10 for m in PHONE.finditer(text))
+
+
+def form_problems(text: str, where: str, report: Report) -> None:
+    """Problems of form any CV string can have."""
+    if text.count("**") % 2:
+        report.errors.append(f"{where}: unbalanced_bold")
+    elif text.startswith("**") and text.endswith("**") and text.count("**") == 2:
+        report.errors.append(f"{where}: whole_bullet_bold")
+    bold = "".join(re.findall(r"\*\*(.+?)\*\*", text))
+    if bold and len(bold) > 0.6 * len(plain(text)):
+        report.warnings[f"{where}:heavy_bold"] = "more than half the bullet is bold"
+    if MARKUP.search(text.replace("**", "")):
+        report.errors.append(f"{where}: unsupported_markup")
+    if INTERNAL_NOTES.search(text):
+        report.errors.append(f"{where}: internal_note '{INTERNAL_NOTES.search(text).group()}'")
+    if FIRST_PERSON.search(plain(text)) or re.search(r"\b(?:my|our|we)\b", _fold(text)):
+        report.errors.append(f"{where}: first_person")
+    if RESIDUE.search(plain(text)):
+        report.errors.append(f"{where}: chat_residue")
+    if EMAIL.search(text) or URL.search(text) or is_phone(text):
+        report.errors.append(f"{where}: contact_or_link")
+
+
+# --- layout budget -------------------------------------------------------------------------
+
+BULLET_CHARS = 104  # characters per bullet line at the template's \small size
+BOLD_WIDTH = 1.1  # bold text is wider
+HEADING_LINES = 1.4
+SKILL_CHARS = 112
+
+
+def _width(text: str) -> float:
+    bold = sum(len(part) for part in re.findall(r"\*\*(.+?)\*\*", text))
+    return len(plain(text)) + (BOLD_WIDTH - 1) * bold
+
+
+def estimate_lines(content: CVContent) -> float:
+    """Rough rendered height of the variable part, in bullet lines (header and education excluded)."""
+    lines = 0.0
+    for role in content.experience:
+        lines += 2  # title and company rows from the template
+        for group in role.groups:
+            lines += HEADING_LINES if group.heading else 0
+            lines += sum(math.ceil(_width(b.text) / BULLET_CHARS) for b in group.bullets)
+    for project in content.projects:
+        lines += HEADING_LINES + sum(
+            math.ceil(_width(b.text) / BULLET_CHARS) for b in project.bullets
+        )
+    for group in content.skills:
+        lines += math.ceil((len(group.category) + 2 + len(", ".join(group.items))) / SKILL_CHARS)
+    return lines
+
+
+# --- the check -----------------------------------------------------------------------------
+
+
+def _entries(by_id, bullet: Bullet, group: str, where: str, report: Report) -> set[int]:
+    found = set()
+    for source in bullet.sources:
+        segment = by_id.get(source)
+        if segment is None:
+            report.errors.append(f"{where}: unknown_profile_id {source}")
+            continue
+        match = re.match(rf"{group}\[(\d+)\]", segment.field)
+        if not match:
+            report.errors.append(f"{where}: source {source} is not from {group}")
+            continue
+        found.add(int(match.group(1)))
+    return found
+
+
+def _project_heading(text: str) -> str:
+    return text.split(" | ")[0] if " | " in text else text.split("\n")[0]
+
+
+def _without_notes(text: str) -> str:
+    return re.sub(r"\((?:Sources?|My GitHub)[^)]*\)", "", text)
+
+
+def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = None) -> Report:
+    """Every mechanical check of a written CV. `profile` is `judge.profile_data` output."""
+    report = Report()
+    if content.profile_hash != profile["profile_hash"]:
+        report.errors.append("profile_changed: write the CV again from the current profile")
+    if brief is not None:
+        if content.job_id != brief["job_id"]:
+            report.errors.append("wrong_job_id")
+        if content.job_fingerprint != brief["fingerprint"]:
+            report.errors.append("job_changed: write the CV again from the current posting")
+    data = profile["profile"]
+    _, people = build_segments({"description": ""}, data)
+    by_id = {segment.id: segment for segment in people}
+    terms = tool_terms(data, (brief or {}).get("posting_technologies", ()))
+    skills = {_fold(s) for s in [*data.get("skills", []), *data.get("technologies", [])]}
+    headings = {_fold(h) for h in layout["headings"]}
+    seen: dict[str, str] = {}
+
+    def cited_text(bullet, group, indexes) -> str:
+        cited = " ".join(by_id[s].text for s in bullet.sources if s in by_id)
+        heads = " ".join(data[group][i]["text"].split("\n")[0] for i in indexes)
+        return _without_notes(f"{cited} {heads}")
+
+    def bullet(b: Bullet, where: str, cited: str) -> None:
+        form_problems(b.text, where, report)
+        claim_problems(b.text, cited, where, terms, report)
+        for key in report.warnings:
+            if key.startswith(where + ":"):
+                report.cited.setdefault(key, cited)
+        key = " ".join(_words(b.text))
+        if key in seen:
+            report.errors.append(f"{where}: duplicate_of {seen[key]}")
+        for other_key, other in seen.items():
+            mine, theirs = set(key.split()), set(other_key.split())
+            if mine and len(mine & theirs) / len(mine | theirs) >= 0.75 and key != other_key:
+                report.warnings[f"{where}:near_duplicate"] = f"close to {other}"
+                break
+        seen[key] = where
+
+    titles = list(layout["titles"])
+    roles_seen = []
+    for role in content.experience:
+        if role.title not in titles:
+            report.errors.append(f"unknown_job_title '{role.title}'")
+            continue
+        if role.title in roles_seen:
+            report.errors.append(f"job_listed_twice '{role.title}'")
+        roles_seen.append(role.title)
+        for group_number, group in enumerate(role.groups, 1):
+            if group.heading:
+                if _fold(group.heading) not in headings:
+                    report.errors.append(
+                        f"{role.title} {group_number}: heading_not_allowed '{group.heading}'"
+                    )
+                form_problems(group.heading, f"{role.title} {group_number} heading", report)
+            for number, item in enumerate(group.bullets, 1):
+                where = f"{role.title} {group_number}.{number}"
+                indexes = _entries(by_id, item, "experience", where, report)
+                if any(not data["experience"][i]["text"].startswith(role.title) for i in indexes):
+                    report.errors.append(f"{where}: cites_a_different_job")
+                bullet(item, where, cited_text(item, "experience", indexes))
+    for title in titles:
+        if title not in roles_seen:
+            report.errors.append(f"job_left_out '{title}': every job stays on the CV")
+
+    for project in content.projects:
+        indexes: set[int] = set()
+        for number, item in enumerate(project.bullets, 1):
+            where = f"{project.name} {number}"
+            found = _entries(by_id, item, "projects", where, report)
+            indexes |= found
+            bullet(item, where, cited_text(item, "projects", found))
+        if len(indexes) != 1:
+            report.errors.append(f"{project.name}: bullets_must_come_from_one_project")
+            continue
+        text = data["projects"][next(iter(indexes))]["text"]
+        source = _fold(_without_notes(text))
+        heading = _project_heading(text)
+        if not re.match(rf"{re.escape(plain(project.name))}(?![\w])", heading):
+            report.errors.append(f"{project.name}: project_name_not_in_profile")
+        form_problems(project.name, f"{project.name} name", report)
+        report.errors += [
+            f"{project.name}: tech_not_in_project '{item}'"
+            for item in project.tech
+            if not _has(source, item)
+        ]
+        team = re.search(r"\bteam\b", _fold(_project_heading(text)))
+        mentions = " ".join([project.name, *(b.text for b in project.bullets)])
+        if team and not re.search(r"\bteam\b", _fold(mentions)):
+            report.warnings[f"{project.name}:team_project"] = (
+                "the profile calls this a team project; say so"
+            )
+            report.cited[f"{project.name}:team_project"] = text
+
+    categories = {_fold(c) for c in layout["skill_categories"]}
+    listed: dict[str, str] = {}
+    for group in content.skills:
+        if _fold(group.category) not in categories or PROFICIENCY.search(group.category):
+            report.errors.append(f"skill_category_not_allowed '{group.category}'")
+        for item in group.items:
+            if _fold(item) not in skills:
+                report.errors.append(f"skill_not_in_profile '{item}'")
+            if PROFICIENCY.search(item):
+                report.errors.append(f"skill_proficiency_label '{item}'")
+            if _fold(item) in listed:
+                report.errors.append(f"skill_listed_twice '{item}' ({listed[_fold(item)]})")
+            listed[_fold(item)] = group.category
+
+    report.confirm(content.reviewed_warnings)
+    report.estimated_lines = round(estimate_lines(content), 1)
+    budget = layout["budget_lines"][str(content.pages)]
+    if report.estimated_lines > budget:
+        report.errors.append(
+            f"too_long_for_{content.pages}_page: about {report.estimated_lines:.0f} lines, "
+            f"budget {budget}; shorten or drop the least relevant content"
+        )
+    return report
+
+
+def raise_for_errors(report: Report) -> None:
+    if report.errors:
+        raise CVError(report.errors)
+
+
+# --- cloud command -------------------------------------------------------------------------
+
+
+def check_files(folder: Path, job_id: int) -> tuple[Report | None, list[str]]:
+    """Check `cv/out/N.json` in an exchange folder (the `cv/` directory) and return the lines."""
+    try:
+        profile = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
+        layout = json.loads((folder / "layout.json").read_text(encoding="utf-8"))
+        brief = json.loads((folder / "jobs" / f"{job_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return None, [f"{job_id}: ERROR missing exchange file: {error}"]
+    try:
+        content = read_content(folder / "out" / f"{job_id}.json")
+    except CVError as error:
+        return None, [f"{job_id}: ERROR {reason}" for reason in error.reasons]
+    report = check(content, profile, layout, brief)
+    lines = [f"{job_id}: ERROR {reason}" for reason in report.errors]
+    lines += [f"{job_id}: REVIEW {key}: {why}" for key, why in report.open_warnings().items()]
+    if not lines:
+        lines = [f"{job_id}: OK (about {report.estimated_lines:.0f} lines)"]
+    return report, lines
+
+
+def main(argv=None) -> int:
+    """`python -m job_scraper.cvcheck --repo . 7098`: check written CVs in `<repo>/cv/out/`."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    repo = Path(".")
+    if "--repo" in args:
+        index = args.index("--repo")
+        repo = Path(args[index + 1])
+        del args[index : index + 2]
+    if not args:
+        print("usage: python -m job_scraper.cvcheck --repo REPO JOB_ID [JOB_ID ...]")
+        return 2
+    failed = 0
+    for text in args:
+        _, lines = check_files(repo / "cv", int(text))
+        failed += not lines[0].endswith(")") or "OK" not in lines[0]
+        print("\n".join(lines))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
