@@ -144,7 +144,7 @@ Applied cards (2026-12-08, commit `946f7db`) have **Moved forward** (APPLIED →
 
 `/` is a simple page: tabs Eligible / Unverified / Ineligible (the Module 3 final decision) plus Applied, a search box and a source filter, one card per job (title, company, source, reason, fit score). Opening a card (HTML `<details>`, no scripts) shows the judgment summary, "Evidence in your CV" and "Not shown in your CV" from the stored session verdicts, Module 2 Pakistan hiring status, experience, coverage, and links. **Mark applied** posts the existing `/jobs/<id>/status` action with `APPLIED` through the tracker (CSRF-checked); a job whose application status is APPLIED, SCREENING, INTERVIEW, OFFER, REJECTED or WITHDRAWN leaves the decision filters and is listed under Applied, where **Undo** moves it back to SAVED. Only jobs with a current final decision that are active and listed appear; unjudged jobs are reachable through Job Explorer (`/jobs?final=none`), which the page links to with their count. The old Overview moved to `/overview`; Job Explorer, CV Matches & Rankings and the Review Queue sit under a **More** menu; Applications and the job detail page are unchanged. New warm-paper / forest-green colour scheme (light and dark) applies to every page.
 
-## Tailored CVs (`cvrules`, `cvcheck`, `cvcloud`, `cvbuild`, `cvstatus`; schema `cv-v1`) — uncommitted, 2026-12-16
+## Tailored CVs (`cvrules`, `cvcheck`, `cvcloud`, `cvbuild`, `cvstatus`; schema `cv-v1`) — commit `485512e`, 2026-12-17
 
 One CV per chosen job. A Claude writer writes the content as JSON; Python does everything else. Nothing is pushed, no model is called and no routine exists yet.
 

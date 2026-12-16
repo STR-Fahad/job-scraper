@@ -2,7 +2,7 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
-## 2026-12-17 — CVs after every collection, Good fit picks, Applications link (uncommitted)
+## 2026-12-17 — CVs after every collection, Good fit picks, Applications link (commit `485512e`, 2026-12-17, tag `tailored-cvs-cv-writer`)
 
 | Item | Result |
 |---|---|
@@ -14,7 +14,7 @@
 | GitHub login | STR-Fahad added to the GitHub CLI (active account; the other saved account kept, inactive). `git pull` of `work/judging-repo` now works from a non-interactive shell (checked: up to date at `48ef4ee`). |
 | Checks | `pytest -q` 1444 passed; `ruff check .` clean; `ruff format --check .` 129 formatted; `pip check` clean; `git diff --check` clean. |
 
-## 2026-12-16 — Tailored CVs end to end, CV Writer routine, cloud test (uncommitted in this repo)
+## 2026-12-16 — Tailored CVs end to end, CV Writer routine, cloud test (committed in `485512e`, 2026-12-17)
 
 | Item | Result |
 |---|---|
