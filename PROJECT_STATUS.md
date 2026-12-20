@@ -2,16 +2,17 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
-## 2026-12-21 — Nightly schedule: collection, judges, CV Writer (scripts uncommitted)
+## 2026-12-21 — Nightly schedule: collection, judges, CV Writer (commit `4f06e6f`, tag `vps-nightly-pipeline`)
 
 | Item | Result |
 |---|---|
 | Server cron (UTC) | `30 21` `nightly.sh collect`, `45 0` `nightly.sh sync`, `30 2` `nightly.sh cvimport` (02:30 / 05:45 / 07:30 PKT); weekly backup `0 7 * * 0`. |
 | Cloud routines | Judge A `trig_01L9DbTpXcGxoUC63QjZ1xVh` and Judge B `trig_01VCu3PjExtg5NgSL6A1ihzw` enabled, `0 23 * * *` (first run 2026-12-20 23:07 UTC); CV Writer `trig_01QNr9jSeFeiQ7f3bwvwKtA7` enabled, `0 1 * * *` (first run 2026-12-21 01:05 UTC). C, D, E disabled. |
 | Tested | `nightly.sh cvimport` on the server: pull, import, export, commit and push work. First run exposed the missing `lmodern` font; after the fix 4 CVs imported OK, 2919 rejected for its own heading width, 4 new jobs queued (45095, 45543, 45804, 45805). `judging-plan` on the server: 210 jobs to judge (29 changed since judged). |
+| Paused | CV Writer disabled at the user's request (more data to upload first); its `0 1 * * *` schedule is kept. Judges A and B and the server steps stay on. |
 | Not yet run | `nightly.sh collect` and `sync` (first run tonight). The first `sync` re-checks ~3,000 verdicts whose cache entries expired (about 5 h at ~6 s each), holding the lock past 07:30, so tonight's `cvimport` runs late. |
 
-## 2026-12-20 — Main database and workflow moved to the VPS (scripts uncommitted)
+## 2026-12-20 — Main database and workflow moved to the VPS (scripts in commit `4f06e6f`)
 
 | Item | Result |
 |---|---|
