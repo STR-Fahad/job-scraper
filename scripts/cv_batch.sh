@@ -4,8 +4,9 @@
 # Pushes only the sanitized cv/ exchange files (AGENTS.md rule 5 exception). Firing the routine
 # is a separate step (RemoteTrigger run of "CV Writer"); this script never fires it.
 set -e
-cd "C:/job scraper"
-py=.venv/Scripts/python.exe
+cd "$(dirname "$0")/.."
+py=.venv/bin/python  # the server (Linux)
+[ -x "$py" ] || py=.venv/Scripts/python.exe  # the Windows laptop
 repo=work/judging-repo
 git -C "$repo" pull -q origin main
 echo "=== CV IMPORT $(date +%T)"

@@ -1,0 +1,54 @@
+#!/bin/bash
+# Nightly server steps, run by cron (times are Pakistan time; cron on the VPS uses UTC):
+#   collect   02:30  collection, screening, judging plan, CV batch, then export new jobs to the judges
+#   sync      05:45  import judge verdicts, dead-link sync, then the CV batch (queues the CV Writer)
+#   cvimport  07:30  CV batch again: imports what the CV Writer wrote
+# The cloud routines run in between: Judges A and B at 04:00, CV Writer at 06:00.
+# One lock serialises the steps, so a slow step delays the next instead of fighting it.
+# Each step appends to work/nightly-<step>.log.
+set -u
+step=${1:?usage: nightly.sh collect|sync|cvimport}
+cd "$(dirname "$0")/.."
+py=.venv/bin/python
+[ -x "$py" ] || py=.venv/Scripts/python.exe
+repo=work/judging-repo
+mkdir -p work
+exec >>"work/nightly-$step.log" 2>&1
+exec 9>work/nightly.lock
+echo "===== $step start $(date '+%F %T %Z')"
+if ! flock -w 21600 9; then
+  echo "gave up waiting 6 h for the previous step"
+  exit 1
+fi
+
+export_jobs() {
+  git -C "$repo" pull -q --rebase origin main || { echo "judging repo pull failed"; return 1; }
+  "$py" -m job_scraper judging-export --repo "$repo" --count "${JUDGE_EXPORT_COUNT:-200}" \
+    --chunks "${JUDGE_EXPORT_CHUNKS:-20}" 2>&1 | tail -15
+  git -C "$repo" add -A jobs packets chunks profile.json tool README.md JUDGING_RULES.md
+  if git -C "$repo" diff --cached --quiet; then
+    echo "JUDGING EXPORT: nothing new for the judges"
+  else
+    git -C "$repo" commit -q -m "Nightly export $(date +%F)"
+    git -C "$repo" push -q origin HEAD:main && echo "JUDGING EXPORT: pushed"
+  fi
+}
+
+sync_all() {
+  "$py" - <<'EOF'
+from job_scraper import judgesync, linksync
+from job_scraper.config import load_settings
+
+settings = load_settings("config.toml")
+judgesync.run_and_log(settings)
+linksync.run_and_log(settings)
+EOF
+}
+
+case "$step" in
+  collect)  bash scripts/collect_all.sh; export_jobs ;;
+  sync)     sync_all; bash scripts/cv_batch.sh ;;
+  cvimport) bash scripts/cv_batch.sh ;;
+  *) echo "unknown step $step"; exit 2 ;;
+esac
+echo "===== $step done $(date '+%F %T %Z')"
