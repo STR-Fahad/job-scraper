@@ -2,7 +2,7 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
-## 2026-12-20 — Dashboard on the VPS behind Caddy :8443 with a login (uncommitted)
+## 2026-12-20 — Dashboard on the VPS behind Caddy :8443 with a login (commit `96fc2d4`, tag `cv-review-rules-server-dashboard`)
 
 | Item | Result |
 |---|---|
@@ -12,7 +12,7 @@
 | Not done | Login with the user's own password not yet tested (set with `sudo set-dashboard-password`). Server database is empty; the 4 GB laptop database, collection, judge imports (`--no-sync`), CV batches and the weekly backup have not moved. |
 | Checks | `pytest -q` 1462 passed; `ruff check .` clean; `ruff format --check .` clean; `pip check` clean; `git diff --check` clean. |
 
-## 2026-12-17 — 7 CVs rewritten under the new rules (uncommitted code; judging repo `3d28172`, `1b2d04c`)
+## 2026-12-17 — 7 CVs rewritten under the new rules (commit `96fc2d4`; judging repo `3d28172`, `1b2d04c`)
 
 | Item | Result |
 |---|---|
@@ -21,7 +21,7 @@
 | Fact check | 101 bullets compared with their cited profile lines, every tech item with its project, every skills item with the profile lists: nothing fabricated. One reworded README remark on 33275 ("The project documents a shared workflow for AI coding assistants") was removed by hand and the CV re-rendered; `INTERNAL_NOTES` now catches that wording (test added). A rules-text fix was reverted because changing `RULES_VERSION` would have made the 7 new CVs out of date. |
 | Re-judge | Tether 2919 and Canonical 5008 (the only Eligible-pool jobs with verdicts from an older profile) handed to judge session `rejudge-2919-5008` (Judge A, one run). |
 
-## 2026-12-17 — All 10 review changes applied to the CV writer (uncommitted)
+## 2026-12-17 — All 10 review changes applied to the CV writer (commit `96fc2d4`)
 
 | Item | Result |
 |---|---|
@@ -29,7 +29,7 @@
 | Tried on real data | A new-style CV for Hey Lieu (35908) built from the real profile passed the checker with no errors or warnings and rendered with headings, bold and the overview line; it showed that page 1 holds about 40 counted lines, hence the 60-line two-page minimum. The 8 existing CVs are out of date (new rules version `22b2c305b4dd`) and are rewritten in the next batch; Tether 2919 is now skipped (no current verdict). |
 | Checks | `pytest -q` 1452 passed; `ruff check .` clean; `ruff format --check .` clean; `pip check` clean; `git diff --check` clean. |
 
-## 2026-12-17 — CV review fixes: schema limits in the rules, project heading width (uncommitted)
+## 2026-12-17 — CV review fixes: schema limits in the rules, project heading width (commit `96fc2d4`)
 
 | Item | Result |
 |---|---|
