@@ -2,14 +2,15 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
-## 2026-12-21 — My Links tab (built on the laptop; not committed, not on the server)
+## 2026-12-21 — My Links tab, deployed and tested (commits `37ba955`, `e46f667`; tags `my-links-tab`, `my-links-fast-check`)
 
 | Item | Result |
 |---|---|
 | Behaviour | New `/links` tab: paste links, the server reads them and sends them to the judges first; see handbook "My Links". |
-| Files | New `job_scraper/mylinks.py`, `job_scraper/dashboard/links.py`, `tests/test_mylinks.py`; changed `dashboard/app.py`, `dashboard/render.py`, `judgecloud.py` (`label`, no planning when only named jobs), `matching.py`, `models.py` (source `link`). |
-| Tried | Synthetic demo dashboard: unreadable link, pasted description, pushed to a local bare repo. Real public pages: Greenhouse, Ashby, Lever, Remotive read; a redirected We Work Remotely page and a Himalayas HTTP 403 ask for text. |
-| Not verified | No real judge has judged a link job; nothing was pushed to the real judging repo; not run against the VPS database. Some sites (login or bot-blocked) will always need pasted text. |
+| Deployed | VPS pulled `e46f667`, dashboard restarted. 91 related tests passed there at `37ba955`; 1481 passed on the laptop at `e46f667`, Ruff clean. |
+| End to end | 5 links added on the server: 46204 (HR Ways) INELIGIBLE, 46205 (SmartRecruiters "Dev") INELIGIBLE, 46206 (Placements24) UNVERIFIED, 5181 already judged (ELIGIBLE), one Workable page Needs text. Judge A judged the three new jobs within about 2 minutes of being fired. These test rows remain in the database. |
+| Fixed in testing | A full verdict import ran past 9 minutes on the server, so **Check for results** now imports only link jobs (36 s). A list-of-jobs page and a redirected page are refused. |
+| Known limits | Pages without structured job data can show a wrong company name; login, bot-blocked and script-only pages need pasted text. The nightly full `sync` speed was not changed. |
 
 ## 2026-12-21 — Nightly schedule: collection, judges, CV Writer (commit `4f06e6f`, tag `vps-nightly-pipeline`)
 
