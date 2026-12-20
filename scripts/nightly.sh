@@ -3,11 +3,13 @@
 #   collect   02:30  collection, screening, judging plan, CV batch, then export new jobs to the judges
 #   sync      05:45  import judge verdicts, dead-link sync, then the CV batch (queues the CV Writer)
 #   cvimport  07:30  CV batch again: imports what the CV Writer wrote
+#   watch     every 10 min: import cloud results soon after they are pushed (job_scraper.resultwatch)
 # The cloud routines run in between: Judges A and B at 04:00, CV Writer at 06:00.
-# One lock serialises the steps, so a slow step delays the next instead of fighting it.
-# Each step appends to work/nightly-<step>.log.
+# One lock serialises the steps, so a slow step delays the next instead of fighting it;
+# `watch` never waits: it skips its turn while another step holds the lock.
+# Each step appends to work/nightly-<step>.log (`watch` only when something was imported).
 set -u
-step=${1:?usage: nightly.sh collect|sync|cvimport}
+step=${1:?usage: nightly.sh collect|sync|cvimport|watch}
 cd "$(dirname "$0")/.."
 py=.venv/bin/python
 [ -x "$py" ] || py=.venv/Scripts/python.exe
@@ -15,6 +17,11 @@ repo=work/judging-repo
 mkdir -p work
 exec >>"work/nightly-$step.log" 2>&1
 exec 9>work/nightly.lock
+if [ "$step" = watch ]; then
+  flock -n 9 || exit 0
+  "$py" -c "from pathlib import Path; from job_scraper import resultwatch; from job_scraper.config import load_settings; resultwatch.run_and_log(load_settings(Path('config.toml')))"
+  exit 0
+fi
 echo "===== $step start $(date '+%F %T %Z')"
 if ! flock -w 21600 9; then
   echo "gave up waiting 6 h for the previous step"
@@ -37,9 +44,11 @@ export_jobs() {
 sync_all() {
   "$py" - <<'EOF'
 from job_scraper import judgesync, linksync
+from pathlib import Path
+
 from job_scraper.config import load_settings
 
-settings = load_settings("config.toml")
+settings = load_settings(Path("config.toml"))
 judgesync.run_and_log(settings)
 linksync.run_and_log(settings)
 EOF
