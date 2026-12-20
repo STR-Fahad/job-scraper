@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from job_scraper import cvbuild, cvrules
+from job_scraper import cvbuild, cvcheck, cvrules
 
 TEMPLATE = r"""\documentclass[letterpaper,11pt]{article}
 \usepackage[hidelinks]{hyperref}
@@ -197,6 +197,9 @@ def test_render_refuses_invalid_content_and_two_pages_when_one_was_asked(
     with pytest.raises(cvbuild.CVError, match="number_not_in_source"):
         cvbuild.render(write(tmp_path, bad), profile, template_path, folder)
     assert cvbuild.read_status(folder)["errors"]
+    with pytest.raises(cvbuild.CVError, match="too_short_for_2_pages"):
+        cvbuild.render(write(tmp_path, content(profile, pages=2)), profile, template_path, folder)
+    monkeypatch.setattr(cvcheck, "TWO_PAGE_MINIMUM", 0)  # a short synthetic CV
     done = cvbuild.render(
         write(tmp_path, content(profile, pages=2)), profile, template_path, folder
     )

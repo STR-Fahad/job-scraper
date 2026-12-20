@@ -486,6 +486,52 @@ def test_dashboard_refuses_non_loopback_binding(tmp_path):
         serve(tmp_path / "x.sqlite3", MatchingConfig(), host="0.0.0.0")
 
 
+def test_a_named_proxy_host_is_accepted_and_nothing_else(env):
+    app, path, assessed = env
+    proxied = Dashboard(path, MatchingConfig(), PORT, ["Jobs.Example.org:8443"])
+    proxied.prepare()
+    jid = ids(app, path)["plain"]
+    assert call(proxied, "GET", "/", host="jobs.example.org:8443")[0] == 200
+    assert call(proxied, "GET", "/", host="jobs.example.org")[0] == 403
+    assert call(proxied, "GET", "/", host="evil.example:8443")[0] == 403
+    status, _, _ = call(
+        proxied,
+        "POST",
+        f"/jobs/{jid}/save",
+        {"csrf": proxied.csrf},
+        host="jobs.example.org:8443",
+        origin="https://jobs.example.org:8443",
+    )
+    assert status == 303
+    refused = call(
+        proxied,
+        "POST",
+        f"/jobs/{jid}/save",
+        {"csrf": proxied.csrf},
+        host="jobs.example.org:8443",
+        origin="https://evil.example:8443",
+    )
+    assert refused[0] == 403
+    assert call(app, "GET", "/", host="jobs.example.org:8443")[0] == 403  # off by default
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "jobs.example.org", "https://x:1", "x:1/a", "user@x:1", "x:port", "localhost:1"]
+)
+def test_public_host_must_be_a_plain_name_and_port(bad):
+    from job_scraper.dashboard.app import check_public_host
+
+    with pytest.raises(ValueError, match="name:port"):
+        check_public_host(bad)
+
+
+def test_public_host_does_not_widen_the_binding(tmp_path):
+    from job_scraper.dashboard.app import serve
+
+    with pytest.raises(ValueError, match="loopback"):
+        serve(tmp_path / "x.sqlite3", MatchingConfig(), host="0.0.0.0", public_hosts=["a.b:8443"])
+
+
 def test_final_decision_is_shown_filtered_and_kept_apart_from_pakistan_hiring(env):
     app, path, assessed = env
     _, _, overview = call(app, "GET", "/overview")

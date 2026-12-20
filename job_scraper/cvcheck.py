@@ -367,9 +367,16 @@ SHALLOW_ING = re.compile(
 )
 INTERNAL_NOTES = re.compile(
     r"\(?\bsources?:|github repo|private repo|\bcommits?\b|pull requests? #|\bPRs? #|"
-    r"collaborator|\bREADME\b|AGENTS\.md|CLAUDE\.md|with (?:claude|codex|chatgpt|copilot)|"
-    r"(?:claude|codex|chatgpt)'?s? assistance|\bP-[0-9a-f]{12}\b|profile hash|fingerprint",
+    r"collaborator|\bREADME\b|AGENTS\.md|CLAUDE\.md|\bP-[0-9a-f]{12}\b|profile hash|fingerprint|"
+    # a README remark reworded ("The project documents a shared workflow ...", seen 2026-12-17)
+    r"\b(?:project|repo|repository|codebase) (?:documents|describes)\b|"
+    r"\b(?:session )?transcripts? (?:is|are) included\b|\bin the repo\b",
     re.I,
+)
+# "Built with Claude Code": an evidence note, except for a vacancy that asks how the candidate uses
+# AI coding tools (the brief's `asks_for_ai_coding_tools`); the claim checks still need the source.
+AI_TOOL_NOTE = re.compile(
+    r"with (?:claude|codex|chatgpt|copilot|cursor)|(?:claude|codex|chatgpt)'?s? assistance", re.I
 )
 FIRST_PERSON = re.compile(r"\b(I|I'm|I've|me|my|mine|we|our|ours|us)\b")
 RESIDUE = re.compile(
@@ -441,7 +448,10 @@ def claim_problems(text: str, cited: str, where: str, terms, report: Report) -> 
         if re.search(pattern, _fold(text)) and not re.search(pattern, low):
             report.errors.append(f"{where}: outcome_not_in_source ({family})")
     for hit in {m.group().casefold() for m in STRONG_VERBS.finditer(plain(text))}:
-        if re.search(rf"\b{hit[:4]}", low):
+        stem = re.sub(r"(?:ing|ed|s)$", "", hit)  # owning / owned / owns: the same verb
+        if re.search(rf"\b{re.escape(hit[:4])}", low) or (
+            len(stem) >= 3 and re.search(rf"\b{re.escape(stem)}", low)
+        ):
             continue
         if WEAK_MARKERS.search(cited):
             report.errors.append(
@@ -467,7 +477,7 @@ def is_phone(text: str) -> bool:
     return any(sum(c.isdigit() for c in m.group()) >= 10 for m in PHONE.finditer(text))
 
 
-def form_problems(text: str, where: str, report: Report) -> None:
+def form_problems(text: str, where: str, report: Report, *, ai_note_ok: bool = False) -> None:
     """Problems of form any CV string can have."""
     if text.count("**") % 2:
         report.errors.append(f"{where}: unbalanced_bold")
@@ -480,6 +490,8 @@ def form_problems(text: str, where: str, report: Report) -> None:
         report.errors.append(f"{where}: unsupported_markup")
     if INTERNAL_NOTES.search(text):
         report.errors.append(f"{where}: internal_note '{INTERNAL_NOTES.search(text).group()}'")
+    if not ai_note_ok and AI_TOOL_NOTE.search(text):
+        report.errors.append(f"{where}: internal_note '{AI_TOOL_NOTE.search(text).group()}'")
     if FIRST_PERSON.search(plain(text)) or re.search(r"\b(?:my|our|we)\b", _fold(text)):
         report.errors.append(f"{where}: first_person")
     if RESIDUE.search(plain(text)):
@@ -544,6 +556,22 @@ def _without_notes(text: str) -> str:
     return re.sub(r"\((?:Sources?|My GitHub)[^)]*\)", "", text)
 
 
+# "Name | tech, tech" must fit one line or it runs past the right margin (it does not wrap).
+# Calibrated on real renders 2026-12-17: 114.6 fitted (the user's own longest heading), 125.6
+# ran off the page. The bold name is about 10% wider than the italic tech list.
+PROJECT_HEADING_WIDTH = 116
+
+
+# A two-page CV must fill most of page 2 (page 1 holds about 40 counted lines: a 43-line render
+# on 2026-12-17 left page 2 with only the skills rows).
+TWO_PAGE_MINIMUM = 60
+TEAM_SUFFIX = re.compile(r"\s*\(team project\)$", re.I)  # allowed after a team project's name
+
+
+def heading_width(project: Project) -> float:
+    return len(project.name) * 1.1 + 3 + len(", ".join(project.tech))
+
+
 def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = None) -> Report:
     """Every mechanical check of a written CV. `profile` is `judge.profile_data` output."""
     report = Report()
@@ -567,8 +595,10 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
         heads = " ".join(data[group][i]["text"].split("\n")[0] for i in indexes)
         return _without_notes(f"{cited} {heads}")
 
+    ai_note_ok = bool((brief or {}).get("asks_for_ai_coding_tools"))
+
     def bullet(b: Bullet, where: str, cited: str) -> None:
-        form_problems(b.text, where, report)
+        form_problems(b.text, where, report, ai_note_ok=ai_note_ok)
         claim_problems(b.text, cited, where, terms, report)
         for key in report.warnings:
             if key.startswith(where + ":"):
@@ -622,9 +652,16 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
         text = data["projects"][next(iter(indexes))]["text"]
         source = _fold(_without_notes(text))
         heading = _project_heading(text)
-        if not re.match(rf"{re.escape(plain(project.name))}(?![\w])", heading):
+        own_name = TEAM_SUFFIX.sub("", plain(project.name))
+        if not re.match(rf"{re.escape(own_name)}(?![\w])", heading):
             report.errors.append(f"{project.name}: project_name_not_in_profile")
         form_problems(project.name, f"{project.name} name", report)
+        width = heading_width(project)
+        if width > PROJECT_HEADING_WIDTH:
+            report.errors.append(
+                f"{project.name}: project_heading_too_wide ({width:.0f} of "
+                f"{PROJECT_HEADING_WIDTH}): drop tech items until it fits one line"
+            )
         report.errors += [
             f"{project.name}: tech_not_in_project '{item}'"
             for item in project.tech
@@ -652,6 +689,9 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
                 report.errors.append(f"skill_listed_twice '{item}' ({listed[_fold(item)]})")
             listed[_fold(item)] = group.category
 
+    if brief is not None:
+        report.errors += posting_terms_left_out(content, data, brief)
+
     report.confirm(content.reviewed_warnings)
     report.estimated_lines = round(estimate_lines(content), 1)
     budget = layout["budget_lines"][str(content.pages)]
@@ -660,7 +700,46 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
             f"too_long_for_{content.pages}_page: about {report.estimated_lines:.0f} lines, "
             f"budget {budget}; shorten or drop the least relevant content"
         )
+    if content.pages == 2 and report.estimated_lines < TWO_PAGE_MINIMUM:
+        report.errors.append(
+            f"too_short_for_2_pages: about {report.estimated_lines:.0f} lines, at least "
+            f"{TWO_PAGE_MINIMUM} needed or page 2 is nearly empty; add relevant work or use 1 page"
+        )
     return report
+
+
+def cv_text(content: CVContent) -> str:
+    bullets = [b.text for r in content.experience for g in r.groups for b in g.bullets]
+    bullets += [b.text for p in content.projects for b in p.bullets]
+    names = [f"{p.name}: {', '.join(p.tech)}" for p in content.projects]
+    rows = [", ".join(g.items) for g in content.skills]
+    return "\n".join([*bullets, *names, *rows])
+
+
+def posting_terms_left_out(content: CVContent, data: dict, brief: dict) -> list[str]:
+    """A tool the posting names and the profile has must appear somewhere: a bullet, a project's
+    tech list or a skills row. Short fragments (js) and the posting's unsupported tools are out."""
+    known = " ".join(
+        [
+            *data.get("skills", []),
+            *data.get("technologies", []),
+            *(e["text"] for e in data.get("experience", [])),
+            *(e["text"] for e in data.get("projects", [])),
+        ]
+    )
+    written = cv_text(content)
+    unsupported = set(brief.get("unsupported_technologies", []))
+    missing = []
+    for term in brief.get("posting_technologies", []):
+        if len(term) < 3 or term in unsupported or not _term_in(term, known):
+            continue
+        if not _term_in(term, written) and not any(_term_in(m, term) for m in missing):
+            missing.append(term)
+    return [
+        f"posting_term_left_out '{term}': the posting asks for it and the profile has it; add it "
+        "to a bullet, a project's tech list or a skills row"
+        for term in missing
+    ]
 
 
 def raise_for_errors(report: Report) -> None:

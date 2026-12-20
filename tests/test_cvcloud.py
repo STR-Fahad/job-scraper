@@ -184,3 +184,27 @@ def test_a_job_marked_good_fit_is_exported_even_from_to_review(world, monkeypatc
     monkeypatch.setattr(cvcloud, "fit_picks", lambda db: {ids["one"]: {"verdict": "good_fit"}})
     picked = cvcloud.export_cv_batch(database, CONFIG, repo)
     assert picked["exported"] == [ids["one"]]
+
+
+def test_brief_carries_match_strength_and_ai_tool_flag_and_no_spelling(world):
+    database, ids, repo = world
+    cvcloud.export_cv_batch(database, CONFIG, repo)
+    brief = json.loads((repo / "cv" / "jobs" / f"{ids['one']}.json").read_text(encoding="utf-8"))
+    assert "spelling" not in brief
+    assert isinstance(brief["strong_match"], bool) and brief["requirement_counts"]
+    assert brief["asks_for_ai_coding_tools"] is False
+    assert cvcloud.AI_CODING_TOOLS.search("You use Claude Code or Cursor daily")
+
+
+def test_a_job_without_a_current_verdict_is_skipped_unless_named(world, monkeypatch):
+    database, ids, repo = world
+    real = cvcloud.job_brief
+
+    def unjudged(*args, **kwargs):
+        return {**real(*args, **kwargs), "requirements": []}
+
+    monkeypatch.setattr(cvcloud, "job_brief", unjudged)
+    result = cvcloud.export_cv_batch(database, CONFIG, repo)
+    assert result["exported"] == [] and set(result["skipped"].values()) == {"no_current_verdict"}
+    named = cvcloud.export_cv_batch(database, CONFIG, repo, job_ids=[ids["one"]])
+    assert named["exported"] == [ids["one"]]

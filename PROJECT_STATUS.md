@@ -2,6 +2,42 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-20 — Dashboard on the VPS behind Caddy :8443 with a login (uncommitted)
+
+| Item | Result |
+|---|---|
+| Code | `dashboard --public-host NAME:PORT` accepts one reverse-proxy Host/Origin; binding stays loopback-only. Files: `dashboard/app.py`, `cli.py`, `tests/test_dashboard.py` (3 new tests). |
+| Server | OVH VPS, Ubuntu 26.04, Python 3.14. Code from commit `e357c07` plus these two files in `~/job-scraper` (`.venv`); 1443 tests passed there before the change. Unit `job-scraper-dashboard` (with `--no-sync`); host Caddy on :8443 (`tls internal`, `basicauth`); ufw allows 8443/tcp. |
+| Verified | All six pages return 200 on the server with the proxy Host; from the laptop the public URL returns 401 without or with a wrong login; port 8765 is not reachable from outside; dmdealer.xyz unchanged (302). |
+| Not done | Login with the user's own password not yet tested (set with `sudo set-dashboard-password`). Server database is empty; the 4 GB laptop database, collection, judge imports (`--no-sync`), CV batches and the weekly backup have not moved. |
+| Checks | `pytest -q` 1462 passed; `ruff check .` clean; `ruff format --check .` clean; `pip check` clean; `git diff --check` clean. |
+
+## 2026-12-17 — 7 CVs rewritten under the new rules (uncommitted code; judging repo `3d28172`, `1b2d04c`)
+
+| Item | Result |
+|---|---|
+| Run | CV Writer, 194 s, 25 turns: 7 written, 0 failed; Refractal 15414, Carrot 19427, Hey Lieu 35908 on 2 pages (strong match), the rest on 1. The writer exceeded the 2-correction limit on 4132 (4) and 33275 (3). |
+| Import | 7 ready, 0 open warnings, 1 min 38 s. |
+| Fact check | 101 bullets compared with their cited profile lines, every tech item with its project, every skills item with the profile lists: nothing fabricated. One reworded README remark on 33275 ("The project documents a shared workflow for AI coding assistants") was removed by hand and the CV re-rendered; `INTERNAL_NOTES` now catches that wording (test added). A rules-text fix was reverted because changing `RULES_VERSION` would have made the 7 new CVs out of date. |
+| Re-judge | Tether 2919 and Canonical 5008 (the only Eligible-pool jobs with verdicts from an older profile) handed to judge session `rejudge-2919-5008` (Judge A, one run). |
+
+## 2026-12-17 — All 10 review changes applied to the CV writer (uncommitted)
+
+| Item | Result |
+|---|---|
+| Changes | Two pages for strong matches; overview line on every CV; functional headings, bold and merged bullets; tailored project tech lists; project opening line; posting technologies must appear (checker ERROR); "built with Claude" only when the posting asks for AI coding tools; "(team project)" in the name; spelling field removed (American); jobs without a current verdict skipped. Details in the handbook's Tailored CVs section. |
+| Tried on real data | A new-style CV for Hey Lieu (35908) built from the real profile passed the checker with no errors or warnings and rendered with headings, bold and the overview line; it showed that page 1 holds about 40 counted lines, hence the 60-line two-page minimum. The 8 existing CVs are out of date (new rules version `22b2c305b4dd`) and are rewritten in the next batch; Tether 2919 is now skipped (no current verdict). |
+| Checks | `pytest -q` 1452 passed; `ruff check .` clean; `ruff format --check .` clean; `pip check` clean; `git diff --check` clean. |
+
+## 2026-12-17 — CV review fixes: schema limits in the rules, project heading width (uncommitted)
+
+| Item | Result |
+|---|---|
+| Rules | `CV_WRITING_RULES` now states every schema limit (tech at most 9, bullet 420 characters, 1-6 sources, 8 bullets a group, 5 groups, 4 project bullets, 6 projects, 10 skills rows, 20 items a row) and the one-line project heading. Test keeps the text in step with the schema. `RULES_VERSION` changed, so all 8 rendered CVs show as out of date until rewritten. |
+| Heading width | `cvcheck.heading_width` / `PROJECT_HEADING_WIDTH` = 116 (bold name 1.1x + " | " + tech list): the user's own longest heading measures 114.6 and fits; 125.6 ran off the right edge in 3 of 8 PDFs (2919, 33275, 34046: Instagram project with 9 tech items). Now an ERROR. Test added. |
+| Review | All 8 CVs read against profile v4, briefs and PDFs: no fabricated fact found; findings and proposals in the conversation of 2026-12-17 (one page vs the user's two-page original, Dubizzle overview line never used, no headings, sparse bold, untailored tech lists, project bullets without a "what it is" line, spelling field unused). |
+| Checks | `pytest -q` 1446 passed; `ruff check .` clean; `ruff format --check .` clean; `git diff --check` clean. |
+
 ## 2026-12-17 — CVs after every collection, Good fit picks, Applications link (commit `485512e`, 2026-12-17, tag `tailored-cvs-cv-writer`)
 
 | Item | Result |

@@ -107,9 +107,15 @@ def budget_guide() -> dict:
             "education are fixed and not counted."
         ),
         "one_page_plan": (
-            "About 34 lines: main job 7 bullets of at most 2 lines under 0 to 2 headings; each "
-            "older job 1 bullet of one line (under 100 characters); 2 projects with 3 bullets in "
-            "total; 3 or 4 skill rows of one line each. Each extra heading costs a bullet line."
+            "About 34 lines: main job 5 or 6 dense bullets of 2 lines under 2 headings (the "
+            "overview line first); each older job 1 bullet of one line (under 100 characters); 2 "
+            "projects with 3 bullets in total; 4 skill rows of one line each."
+        ),
+        "two_page_plan": (
+            "About 70 to 78 lines: main job 8 or 9 bullets of 2 to 3 lines under 3 or 4 headings "
+            "(the overview line first); each older job 2 or 3 one-line bullets; 4 or 5 projects "
+            "with 2 or 3 bullets each; 6 to 8 skill rows. At least 60 lines (the checker's minimum), "
+            "or page 2 is nearly empty: then use 1 page."
         ),
     }
 

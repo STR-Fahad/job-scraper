@@ -48,34 +48,12 @@ def _write(path: Path, data) -> None:
     path.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
 
 
-STEMS = (
-    r"optimi|prioriti|organi|recogni|speciali|customi|utili|standardi|visuali|initiali|minimi|"
-    r"maximi|reali|authori|summari|finali|personali|moderni|containeri|categori|synchroni"
+# A vacancy that asks how the candidate uses AI coding tools: "built with Claude Code" may stay.
+AI_CODING_TOOLS = re.compile(
+    r"claude code|\bcursor\b|\bcodex\b|copilot|ai[- ]coding|ai[- ]assisted (?:development|coding)|"
+    r"ai (?:coding )?tools",
+    re.I,
 )
-
-
-def _spelling(text: str) -> str:
-    british = len(
-        re.findall(
-            rf"\b(?:{STEMS})s(?:e|ed|es|ing|ation)\b|\b(?:colour|behaviour|favour|honour|labour|"
-            r"centre|licence|catalogue|programme|analyse|analysed|analysing)\b",
-            text,
-            re.I,
-        )
-    )
-    american = len(
-        re.findall(
-            rf"\b(?:{STEMS})z(?:e|ed|es|ing|ation)\b|\b(?:color|behavior|favor|honor|labor|"
-            r"center|catalog|analyze|analyzed|analyzing)\b",
-            text,
-            re.I,
-        )
-    )
-    if british > american + 1:
-        return "british"
-    if american > british + 1:
-        return "american"
-    return "unknown (keep the user's American spelling)"
 
 
 def tab_of(row: dict, picks: dict) -> str | None:
@@ -131,6 +109,11 @@ def job_brief(store, config, job_id: int, row: dict | None = None) -> dict:
         if v["verdict"] != "not_applicable" and v["kinds"] != ["nonreq"]
     ]
     final = row.get("final") or {}
+    counts = {}
+    for r in requirements:
+        if r["kinds"] != ["eligibility"]:
+            counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
+    judged = sum(counts.values())
     return {
         "schema": "cv-job-v1",
         "job_id": job_id,
@@ -139,7 +122,6 @@ def job_brief(store, config, job_id: int, row: dict | None = None) -> dict:
         "untrusted_notice": UNTRUSTED,
         "title": content["title"],
         "company": content["company"],
-        "spelling": _spelling(content["description"]),
         "final": {"status": final.get("status"), "reason_code": final.get("reason_code")},
         "judgment": {
             "decision": judgment.get("suggested"),
@@ -147,6 +129,10 @@ def job_brief(store, config, job_id: int, row: dict | None = None) -> dict:
             "summary": judgment.get("summary", ""),
         },
         "requirements": requirements,
+        "requirement_counts": counts,
+        # Most of what the vacancy asks is met: the writer may use two pages (CV_WRITING_RULES).
+        "strong_match": bool(judged) and counts.get("met", 0) * 2 >= judged,
+        "asks_for_ai_coding_tools": bool(AI_CODING_TOOLS.search(content["description"])),
         "posting_technologies": found,
         "unsupported_technologies": [t for t in found if not cvcheck._term_in(t, known)],
     }
@@ -257,6 +243,10 @@ def select(
             brief = job_brief(store, config, job_id, row)
         except (JudgmentError, cvcheck.CVError) as error:
             skipped[job_id] = error.reasons[0][:100]
+            continue
+        if not brief["requirements"] and job_id not in explicit:
+            # Picked Good fit but never judged against this profile: a CV would be guesswork.
+            skipped[job_id] = "no_current_verdict"
             continue
         inputs = {"fingerprint": brief["fingerprint"], "profile_hash": brief["profile_hash"]}
         failures, reasons = cvbuild.failed_attempts(root / str(job_id), **inputs)

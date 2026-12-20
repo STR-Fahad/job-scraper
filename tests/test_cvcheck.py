@@ -375,3 +375,108 @@ def test_cloud_command_checks_exchange_files(tmp_path, capsys):
     (folder / "out" / "1.json").write_text("{not json", encoding="utf-8")
     assert cvcheck.main(["--repo", str(tmp_path), "1"]) == 1
     assert "unreadable_cv_file" in capsys.readouterr().out
+
+
+def test_the_writer_is_told_every_schema_limit():
+    """A limit the rules leave out costs the writer a correction (2026-12-17: 10 tech items)."""
+    from job_scraper import cvrules
+
+    rules = " ".join(cvrules.CV_WRITING_RULES.split())
+    for phrase in (
+        "at most 9",
+        "at most 420 characters",
+        "1 to 6 `sources`",
+        "at most 8 bullets",
+        "at most 60 characters",
+        "at most 5 groups",
+        "at most 4 bullets",
+        "at most 90 characters",
+        "at most 20 items",
+        "at most 40 characters",
+        "at most 6 projects and 10 skills rows",
+    ):
+        assert phrase in rules, phrase
+    fields = cvcheck.Project.model_fields["tech"].metadata
+    assert any(getattr(m, "max_length", None) == 9 for m in fields)
+
+
+def test_a_project_heading_that_would_run_off_the_page_is_an_error():
+    """Seen 2026-12-17: a 9-item tech list after a long name ran past the right margin."""
+    long = cvcheck.Project(
+        name="AI-Powered Instagram Sales Assistant",
+        tech=["Ruby on Rails 8", "Sidekiq", "PostgreSQL", "pgvector", "LangChain", "Groq", "RAG",
+              "Docker", "Kamal"],
+        bullets=[cvcheck.Bullet(text="Built it.", sources=["P-x"])],
+    )  # fmt: skip
+    fits = long.model_copy(update={"tech": ["LangChain", "Groq", "RAG", "pgvector"]})
+    assert cvcheck.heading_width(long) > cvcheck.PROJECT_HEADING_WIDTH
+    assert cvcheck.heading_width(fits) <= cvcheck.PROJECT_HEADING_WIDTH
+    own = "LangChain, Groq, RAG, pgvector, Retrieval, Vector Search, Meta Graph API".split(", ")
+    assert (
+        cvcheck.heading_width(fits.model_copy(update={"tech": own}))
+        <= cvcheck.PROJECT_HEADING_WIDTH
+    )  # the user's own
+
+
+def test_a_verb_form_of_the_source_is_not_a_stronger_claim():
+    report = cvcheck.Report()
+    cvcheck.claim_problems(
+        "Integrated LLM workflows, owning prompt engineering.",
+        "Integrated LLM workflows. Owned prompt engineering.",
+        "x",
+        [],
+        report,
+    )
+    assert not any("strong_verb" in k for k in report.warnings)
+    cvcheck.claim_problems("Owned the API.", "Built the API.", "y", [], report)
+    assert any(k.startswith("y:strong_verb") for k in report.warnings)
+
+
+def test_ai_tool_note_is_allowed_only_when_the_vacancy_asks_for_ai_tools():
+    plain_report, asked_report = cvcheck.Report(), cvcheck.Report()
+    cvcheck.form_problems("Built with Claude's assistance.", "x", plain_report)
+    cvcheck.form_problems("Built with Claude's assistance.", "x", asked_report, ai_note_ok=True)
+    assert any("internal_note" in e for e in plain_report.errors)
+    assert not asked_report.errors
+
+
+def test_team_suffix_is_stripped_before_the_name_is_matched():
+    assert cvcheck.TEAM_SUFFIX.sub("", "Join Me (team project)") == "Join Me"
+    assert cvcheck.TEAM_SUFFIX.sub("", "Join Me") == "Join Me"
+
+
+def test_posting_terms_the_profile_has_must_appear_somewhere():
+    data = {
+        "skills": ["Python", "Linux", "Docker"],
+        "technologies": [],
+        "experience": [{"text": "Engineer. Built APIs in Python."}],
+        "projects": [{"text": "Demo | Node.js. Built a Node.js service."}],
+    }
+    content = cvcheck.CVContent.model_validate(
+        {
+            "schema": "cv-v1", "job_id": 1, "job_fingerprint": "f", "profile_hash": "h",
+            "experience": [{"title": "Engineer", "groups": [{"bullets": [
+                {"text": "Built APIs in Python.", "sources": ["P-a"]}]}]}],
+            "projects": [{"name": "Demo", "tech": ["Node.js"], "bullets": [
+                {"text": "Built a service.", "sources": ["P-b"]}]}],
+            "skills": [{"category": "Tools", "items": ["Docker"]}],
+        }
+    )  # fmt: skip
+    brief = {
+        "posting_technologies": ["Python", "Linux", "Node.js", "Docker", "Kubernetes", "js"],
+        "unsupported_technologies": ["Kubernetes"],
+    }
+    missing = cvcheck.posting_terms_left_out(content, data, brief)
+    assert [m.split("'")[1] for m in missing] == ["Linux"]  # in the profile, not on the CV
+
+
+def test_a_reworded_readme_remark_is_still_an_internal_note():
+    report = cvcheck.Report()
+    cvcheck.form_problems(
+        "The project documents a shared workflow for AI coding assistants.", "x", report
+    )
+    cvcheck.form_problems(
+        "Built with Claude Code; the session transcript is included in the repo.", "y", report
+    )
+    assert any(e.startswith("x:") and "internal_note" in e for e in report.errors)
+    assert any(e.startswith("y:") and "internal_note" in e for e in report.errors)

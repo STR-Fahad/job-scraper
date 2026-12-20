@@ -39,7 +39,9 @@ HEADERS = [
 
 
 class Dashboard:
-    def __init__(self, database, matching: MatchingConfig | None = None, port=8765):
+    def __init__(
+        self, database, matching: MatchingConfig | None = None, port=8765, public_hosts=()
+    ):
         self.database = database
         self.matching = matching or MatchingConfig()
         self.port = port
@@ -48,6 +50,8 @@ class Dashboard:
         self.sync_note = ""
         self.sync = SyncStatus()
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+        # A reverse proxy on this machine (TLS + login) may forward its own Host:port.
+        self.hosts |= {check_public_host(h) for h in public_hosts}
 
     # --- infrastructure ---------------------------------------------------------------
 
@@ -459,10 +463,27 @@ class _QuietHandler(WSGIRequestHandler):
         return
 
 
-def serve(database, matching, host="127.0.0.1", port=8765, ready=None, on_start=None):
+def check_public_host(value) -> str:
+    """Return a proxy's `host:port` as the browser sends it, refusing anything else."""
+    value = str(value or "").strip().lower()
+    name, sep, port = value.rpartition(":")
+    if (
+        not sep
+        or not port.isdigit()
+        or not name
+        or any(c in value for c in "/\\@?# \t")
+        or name.strip("[]") in LOOPBACK
+    ):
+        raise ValueError(f"Public host must look like name:port, got {value!r}")
+    return value
+
+
+def serve(
+    database, matching, host="127.0.0.1", port=8765, ready=None, on_start=None, public_hosts=()
+):
     if host not in LOOPBACK:
         raise ValueError("The dashboard only binds to a loopback address (127.0.0.1)")
-    app = Dashboard(database, matching, port)
+    app = Dashboard(database, matching, port, public_hosts)
     print(f"Preparing the dashboard (reading {database}) ...", flush=True)
     app.prepare()
     server = make_server(

@@ -82,26 +82,54 @@ integrity, job relevance, ATS terms, the user's own CV style, readability, natur
 - Never raise strength, ownership, scope or certainty: assisted is not led, participated is not
   owned, a team project is not solo work (say "team project"), a project is not employment, a
   product's scale is not the candidate's personal impact, listed is not expert.
+- The main job's first bullet is its overview line when the profile has one (the products worked
+  on and their scale, e.g. "Contributing to Torpedo (Seller Center), Jarvis (CRM) ... across 16+
+  customer-facing platforms ...; Torpedo serves listings to millions of users, while Jarvis
+  supports 30K+ sales personnel"). Keep it as the profile states it: the products are the subject
+  of the scale figures, the candidate is contributing to them. It tells the reader where the work
+  happened, so use it on every CV.
 - Vacancy needs the profile lacks (the job file's `unsupported_technologies`) never appear. Show
   related real work instead, in its own words.
 - Leave out evidence notes: "(Source: ...)", repository names, commit, PR or contributor counts,
-  "built with <AI tool>", README remarks, ids, hashes. Test counts appear only when the vacancy asks
-  for testing.
+  README remarks, ids, hashes. Test counts appear only when the vacancy asks for testing.
+- "Built with <AI tool>" (Claude Code, Claude's assistance) is left out, except when the job file's
+  `asks_for_ai_coding_tools` is true: then one project bullet may say so as the profile states it
+  (the vacancy wants to see how the candidate builds with AI tools).
 
 ## Selection and layout
+- Choose before writing. For each requirement in the job file and each `posting_technologies`
+  item, find the strongest profile line: the main job first, then projects, then the skills
+  lists. Every posting technology the profile has must appear somewhere (a bullet, a project's
+  tech list or a skills row; the checker rejects the CV otherwise). Give space to the work the
+  vacancy is about, and none to work it does not ask for (no backend-only bullet on a frontend
+  CV when a frontend line is available).
 - Every job in `layout.json` `titles` appears, in that order, under its exact title. Less relevant
   jobs get fewer bullets (at least one).
-- Functional headings under a job are optional; use only `layout.json` `headings`, and only when
-  the bullets below show that kind of work. Omit them on a tight one-page CV.
-- Projects: 1 to 4 that matter most for this vacancy, most relevant first. `name` is the project's
-  own name as the profile's line starts it; `tech` lists only tools named in that project's lines.
+- Write the main job the way the user's own CV does: its bullets grouped under 2 to 4 functional
+  headings from `layout.json` `headings` (each heading over bullets that show that kind of work),
+  and related profile lines of one job merged into one dense bullet of up to 2 lines (3 on a
+  two-page CV) that cites every line it uses. Do not write one thin bullet per profile line.
+- Projects: 2 to 4 (up to 5 on two pages) that matter most for this vacancy, most relevant first.
+  `name` is the project's own name as the profile's line starts it; for a team project add
+  " (team project)" to the name once instead of repeating it in bullets.
+- A project's first bullet says what the project is and does, from its first line (e.g. "Built an
+  AI-powered Instagram sales assistant using Ruby on Rails 8 ..."). Detail bullets follow.
+- `tech` is chosen for this vacancy, not copied from the profile's heading: the tools the shown
+  bullets use and the ones the posting names first, only tools named in that project's lines, at
+  most 9. The heading "name | tech, tech" must
+  fit one line: about 105 characters in all, or it runs off the page (the checker measures it).
+- Hard limits (the checker rejects the file otherwise): a bullet's `text` at most 420 characters
+  and 1 to 6 `sources`; a group at most 8 bullets and a `heading` at most 60 characters; a job at
+  most 5 groups; a project at most 4 bullets and a `name` at most 90 characters; a skills row at
+  most 20 items and a `category` at most 40 characters; at most 6 projects and 10 skills rows.
 - Skills: only `layout.json` `skill_categories`, only relevant ones, no proficiency words, no item in
   two categories.
-- `pages`: 1 by default. 2 only when one page would drop clearly relevant work.
+- `pages`: 2 when the job file's `strong_match` is true (most requirements met): the user's own CV
+  is two pages, and a strong match deserves the full evidence. Otherwise 1.
 - Plan the length before writing, with `layout.json` `budget`: it gives the line budget per page
   count, how lines are counted and a plan that fitted one page in real renders. The checker counts
   the same way; aim a few lines under the budget so the first draft passes.
-- No new sections, no summary, no objective.
+- No new sections, no summary, no objective. American spelling, as in the user's own CV.
 
 ## Output
 - `cv/out/N.json`: `{"schema": "cv-v1", "job_id", "job_fingerprint", "profile_hash", "pages",
@@ -127,12 +155,14 @@ Adapted for CV bullets from Humanizer 5.0.0 (MIT, Copyright (c) 2025 Siqi Chen; 
 ## Keep the user's style
 Technical, dense, action-first bullets in past tense (present tense allowed for current work):
 verb, what was built or done, with which tools, and a stated result when the source has one. Name
-tools and systems precisely. Bold a few scanning points per bullet: a metric, a key tool, a core
-responsibility. Never bold a whole bullet, a verb or every term.
+tools and systems precisely. Bold 1 to 3 scanning points in every experience bullet and in the
+most important project bullets, as the user's CV does: a metric, a product name, a key tool, a
+core responsibility. Never bold a whole bullet, a verb or every term.
 
 ## Before you write each bullet
-Find the point the cited lines make for this vacancy. Say that point with the source's facts. Leave
-bullets that already work as they are: a profile line can be used almost unchanged.
+Find the point the cited lines make for this vacancy. Say that point with the source's facts,
+merging related lines into one dense bullet the way the user's CV does. A profile line that
+already works can stay almost unchanged inside it.
 
 ## Cut or fix
 1. Inflated significance: "pivotal", "game-changing", "transformed", "critical" unless the source
