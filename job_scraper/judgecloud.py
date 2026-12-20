@@ -205,6 +205,7 @@ def export_batch(
     attempts=40,
     wait=15,
     job_ids=(),
+    label="",
 ) -> dict:
     """Export the next `count` unjudged jobs (plan order) into `repo`; returns what was written.
 
@@ -223,10 +224,14 @@ def export_batch(
     stamp = f"{datetime.now(UTC):%Y%m%d}"
     # One snapshot for the whole export: the expiry scan runs once, not several times per job.
     with store, store.snapshot():
-        plan = build_plan(
-            store,
-            skipped=logged_skips(judgments_dir),
-            elsewhere=planned_elsewhere(judgments_dir),
+        plan = (
+            build_plan(
+                store,
+                skipped=logged_skips(judgments_dir),
+                elsewhere=planned_elsewhere(judgments_dir),
+            )
+            if count  # only the named jobs: no need to plan the whole queue
+            else {"jobs": []}
         )
         already = {int(p.name.split(".")[0]) for p in (repo / "jobs").glob("*.job.json")}
         profile = judge.profile_data(store)
@@ -248,9 +253,10 @@ def export_batch(
             ][:count]
         )
         size = -(-len(picked) // max(1, chunks)) if picked else 0
-        existing = len(list((repo / "chunks").glob(f"chunk-{stamp}-*.txt")))
+        prefix = f"chunk-{label}-{stamp}" if label else f"chunk-{stamp}"
+        existing = len(list((repo / "chunks").glob(f"{prefix}-*.txt")))
         for position, job_id in enumerate(picked):
-            name = f"chunk-{stamp}-{existing + position // size + 1:02d}"
+            name = f"{prefix}-{existing + position // size + 1:02d}"
             try:
                 _write(repo / "jobs" / f"{job_id}.job.json", judge.job_data(store, config, job_id))
                 judge.export_packet(

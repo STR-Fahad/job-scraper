@@ -1,5 +1,8 @@
 """Local WSGI application and server. Loopback only; no telemetry.
 
+The one exception to "no network" is My Links (`mylinks`): it opens the pages the user submits
+and pushes their packets to the private judging repo, only after the user presses a button.
+
 Pages are read-only views over SQLite. The only writes are the user's own application
 tracking (`tracking`) and appended manual eligibility reviews (`reviews`), both through the
 existing writer lock. Nothing here starts a collector or an assessment.
@@ -10,16 +13,18 @@ import secrets
 import socketserver
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
-from .. import cvstatus, feedback, ranking, reviews, tracking
+from .. import cvstatus, feedback, judgesync, mylinks, ranking, reviews, tracking
 from ..config import MatchingConfig
 from ..storage import Store
 from ..syncstatus import SyncStatus
-from . import data, focus, render
+from . import data, focus, links, render
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 MAX_BODY = 64 * 1024
@@ -49,6 +54,8 @@ class Dashboard:
         self.cache = data.Cache(database, self.matching)
         self.sync_note = ""
         self.sync = SyncStatus()
+        self.links_note = ""
+        self.links_worker = None
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
         # A reverse proxy on this machine (TLS + login) may forward its own Host:port.
         self.hosts |= {check_public_host(h) for h in public_hosts}
@@ -59,6 +66,7 @@ class Dashboard:
         """Create the additive tracking tables if needed (backed up first), then warm the cache."""
         with Store(self.database) as store:
             tracking.ensure_schema(store)
+            mylinks.ensure_schema(store)
         self.cache.warm()
 
     def __call__(self, environ, start_response):
@@ -100,9 +108,81 @@ class Dashboard:
             return self.error_page(400, "Method not allowed.")
         return self.get(path, query)
 
+    # --- My Links (the one page that reaches the network) -----------------------------
+
+    def links_busy(self) -> bool:
+        return bool(self.links_worker and self.links_worker.is_alive())
+
+    def start_links(self, check=False) -> None:
+        """Open and send queued links (and with `check`, fetch verdicts) in the background."""
+        if self.links_busy():
+            return
+        self.links_worker = threading.Thread(target=self.run_links, args=(check,), daemon=True)
+        self.links_worker.start()
+
+    def run_links(self, check) -> None:
+        try:
+            repo = judgesync.judging_repo(self.database)
+            done = mylinks.process(self.database, self.matching, repo)
+            note = done.get("problem") or (
+                f"Sent {done['sent']} job(s) to the judges." if done["sent"] else ""
+            )
+            if check:
+                settings = SimpleNamespace(database=self.database, matching=self.matching)
+                note = judgesync.summary(judgesync.sync_verdicts(settings, repo=repo))
+            self.links_note = note
+        except Exception as exc:  # shown on the page; the next action tries again
+            print(f"my links error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            self.links_note = f"Something went wrong ({type(exc).__name__}). Try again."
+
+    def links_page(self, db, query, snapshot, banner):
+        items = mylinks.listing(db, judgesync.judging_repo(self.database))
+        busy = self.links_busy()
+        body = links.page(items, self.csrf, snapshot.by_id, busy, self.links_note)
+        return self.page(
+            "My Links", "links", body, query, banner, narrow=True, reload=5 if busy else None
+        )
+
+    def post_links(self, action, form):
+        check = action == "check"
+        try:
+            with self.open_store() as store:
+                message = ""
+                if action == "add":
+                    done = mylinks.add_links(store, form.get("links", ""))
+                    message = f"Added {done['added']} link(s)."
+                    if done["repeated"]:
+                        message += f" {done['repeated']} were already in the list."
+                elif action in {"text", "retry"}:
+                    request_id = form.get("id", "")
+                    if not request_id.isdigit():
+                        raise ValueError("Unknown link.")
+                    if action == "text":
+                        mylinks.add_text(
+                            store,
+                            int(request_id),
+                            form.get("title", ""),
+                            form.get("company", ""),
+                            form.get("description", ""),
+                        )
+                    else:
+                        mylinks.retry(store, int(request_id))
+                elif not check:
+                    return self.error_page(404, "Unknown action.")
+        except ValueError as exc:
+            return self.respond("", 303, self.redirect("/links", error=str(exc)))
+        except (OSError, sqlite3.OperationalError) as exc:
+            error = f"Database is busy ({exc}); try again."
+            return self.respond("", 303, self.redirect("/links", error=error))
+        self.links_note = ""
+        self.start_links(check)
+        return self.respond("", 303, self.redirect("/links", notice=message))
+
     # --- GET ------------------------------------------------------------------------------
 
-    def page(self, title, active, body, query, banner=None, narrow=False, refresh=None):
+    def page(
+        self, title, active, body, query, banner=None, narrow=False, refresh=None, reload=None
+    ):
         state = self.sync.snapshot()
         return self.respond(
             render.layout(
@@ -115,7 +195,7 @@ class Dashboard:
                 narrow=narrow,
                 # The /sync page shows its own larger box, so the small one is left out there.
                 status_html="" if refresh else render.sync_box(state),
-                refresh=refresh,
+                refresh=refresh or reload,
             )
         )
 
@@ -199,6 +279,8 @@ class Dashboard:
                     query,
                     banner,
                 )
+            if path == "/links":
+                return self.links_page(db, query, snapshot, banner)
             if path == "/applications":
                 return self.applications(db, query, banner)
         finally:
@@ -363,6 +445,8 @@ class Dashboard:
         if not hmac.compare_digest(form.get("csrf", ""), self.csrf):
             return self.error_page(403, "Invalid or missing form token. Reload the page and retry.")
         parts = path.strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "links":
+            return self.post_links(parts[1], form)
         target = self.safe_next(form.get("next"), "/applications")
         if len(parts) != 3 or parts[0] != "jobs" or not parts[1].isdigit():
             return self.error_page(404, "Unknown action.")
@@ -377,16 +461,17 @@ class Dashboard:
                 "", 303, self.redirect(target, error=f"Database is busy ({exc}); try again.")
             )
 
-    def write(self, job_id, action, form) -> str:
+    def open_store(self) -> Store:
         for attempt in range(40):  # a background refresh may hold the writer lock briefly
             try:
-                store = Store(self.database)
-                break
+                return Store(self.database)
             except OSError:
                 if attempt == 39:
                     raise
                 time.sleep(0.25)
-        with store:
+
+    def write(self, job_id, action, form) -> str:
+        with self.open_store() as store:
             if action == "save":
                 record = tracking.save_job(store, job_id)
                 return "Saved." if record["created"] else "Already tracked; nothing changed."

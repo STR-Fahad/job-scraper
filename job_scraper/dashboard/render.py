@@ -9,6 +9,7 @@ from .data import DIMENSIONS, PAGE_SIZE, SORTS
 NAV = (
     ("focus", "/", "Jobs"),
     ("applications", "/applications", "Applications"),
+    ("links", "/links", "My Links"),
 )
 NAV_MORE = (
     ("overview", "/overview", "Overview"),

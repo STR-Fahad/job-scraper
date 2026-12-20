@@ -177,6 +177,15 @@ One CV per chosen job. A Claude writer writes the content as JSON; Python does e
 **Privacy.** AGENTS.md rule 5 has a narrow exception (user authorization 2026-12-16): sanitized CV exchange files may be pushed under `cv/` of the private judging repo; never contact details, `main.tex`, PDFs or secrets, and the repo stays private. Pushed content stays in Git history after deletion.
 
 **Not built.** Token measurement (the run log exposes turns and duration, not tokens), a Haiku comparison.
+## My Links: jobs added by hand (`mylinks.py`, `dashboard/links.py`, tab `/links`)
+
+- The user pastes job links on the dashboard. The machine that serves the dashboard (the VPS) opens each page, saves it as a `link` source job and pushes its packet to the private judging repo as a `chunk-00link-*` chunk, which judges claim before the dated chunks. Judge routines and their prompts are unchanged; judges never open web pages.
+- Added jobs skip the relevance filter and a Module 2 rejection (`matching.picked_jobs`). The final decision rules are unchanged.
+- A link already stored reuses that job; one already judged is not sent again.
+- Page reading: schema.org `JobPosting` data first, else the page's main text. Main text is refused after a redirect to another path, on a closed-posting phrase, on a sign-in or script wall, or under 600 characters. Refused pages show **Needs text** and take a pasted title, company and description. Only public http/https addresses are opened, checked at each redirect.
+- State is the additive table `link_requests` (queued, sent, needs_text, error). **Check for results** pulls the judging repo and runs the validated verdict import; the nightly `sync` does the same.
+- This is the only dashboard page that uses the network, and only after a button press.
+
 ## Module 3 Final Suitability Decision (`decision.py`, `final-v1`)
 
 Module 3 is the last filter. Module 2 INELIGIBLE jobs are ignored; for the rest, `decision.decide(row)` derives ELIGIBLE / INELIGIBLE / UNVERIFIED **suitability for applying** from the current assessment, at read time, with nothing stored. Order: current manual `confirmed_restricted` → INELIGIBLE; a confirmed total-experience minimum at least `EXPERIENCE_GAP_INELIGIBLE_MONTHS` (12) above approved experience → INELIGIBLE; score ceiling below `HIGH_SCORE` (60) → INELIGIBLE; score at least 60 → ELIGIBLE; otherwise UNVERIFIED. Preferred, maximum, ambiguous, technology-specific and unverified experience never decides; a missing CV skill alone never decides; no current assessment means no decision. Pakistan hiring remains the separate Module 2 status (`pakistan_hiring` in the decision). Shown in `rank list` (`--final`), `rank explain` and the dashboard. Changing the decision rules needs no assessment re-run because it reads stored scores.

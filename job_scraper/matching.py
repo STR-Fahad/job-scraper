@@ -508,11 +508,20 @@ def _relevant(job: dict, classification: dict) -> bool:
     return bool(classification.get("categories")) or bool(ENGINEERING_TITLE.search(title))
 
 
+def picked_jobs(db) -> set[int]:
+    """Jobs the user added by link (`mylinks`); empty before the first one."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='link_requests'").fetchone():
+        return set()
+    query = "SELECT job_id FROM link_requests WHERE job_id IS NOT NULL"
+    return {row[0] for row in db.execute(query)}
+
+
 def candidates(store, *, include_history=False, job_id=None) -> list[dict]:
     screened = {
         row["job_id"]: row
         for row in inspect_results(store, include_history=include_history, job_id=job_id)
     }
+    picked = picked_jobs(store.db)
     output = []
     for job in store.list_jobs(include_history, job_id=job_id):
         if job.get("is_listed") != 1:
@@ -521,10 +530,13 @@ def candidates(store, *, include_history=False, job_id=None) -> list[dict]:
             continue
         screening = screened.get(job["id"], {})
         status = screening.get("status", "UNVERIFIED")
-        if status == "INELIGIBLE":
+        chosen = job["id"] in picked  # added by hand: the filters do not apply
+        if status == "INELIGIBLE" and not chosen:
             continue
         classification = screening.get("classification") or {}
-        if not _relevant(job, classification) or not (job.get("description") or "").strip():
+        if not (chosen or _relevant(job, classification)):
+            continue
+        if not (job.get("description") or "").strip():
             continue
         output.append(
             {

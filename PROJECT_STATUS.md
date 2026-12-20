@@ -2,6 +2,15 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-21 — My Links tab (built on the laptop; not committed, not on the server)
+
+| Item | Result |
+|---|---|
+| Behaviour | New `/links` tab: paste links, the server reads them and sends them to the judges first; see handbook "My Links". |
+| Files | New `job_scraper/mylinks.py`, `job_scraper/dashboard/links.py`, `tests/test_mylinks.py`; changed `dashboard/app.py`, `dashboard/render.py`, `judgecloud.py` (`label`, no planning when only named jobs), `matching.py`, `models.py` (source `link`). |
+| Tried | Synthetic demo dashboard: unreadable link, pasted description, pushed to a local bare repo. Real public pages: Greenhouse, Ashby, Lever, Remotive read; a redirected We Work Remotely page and a Himalayas HTTP 403 ask for text. |
+| Not verified | No real judge has judged a link job; nothing was pushed to the real judging repo; not run against the VPS database. Some sites (login or bot-blocked) will always need pasted text. |
+
 ## 2026-12-21 — Nightly schedule: collection, judges, CV Writer (commit `4f06e6f`, tag `vps-nightly-pipeline`)
 
 | Item | Result |

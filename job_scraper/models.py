@@ -26,6 +26,7 @@ Source = Literal[
     "pythonjobs",
     "djangojobs",
     "remoteyeah",
+    "link",  # added by hand (mylinks)
 ]
 
 
