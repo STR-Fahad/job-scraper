@@ -2,6 +2,15 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-21 — Approved profile v5 and a 30,000-character profile cap
+
+| Item | Result |
+|---|---|
+| Profile | v5 approved 2026-12-21 (hash `b48348106469…`; `previous_hashes` keep v1–v4, including server v4 `8773a216a9ad…`). Added five Dubizzle sections (Space PMS, PropOne, Jarvis, Torpedo, AI developer tooling) from the user's GitHub work-history files (`data/work-experience/`, Git-ignored), Elasticsearch 7.x corrected to 8, GitHub review counts, 41 skills (175 total) and 22 technologies (95 total). Experience stays 24 months. User confirmed the files are correct; team-built "platform" sections were not used. |
+| Code | `candidate.MAX_PROFILE_CHARS = 30_000` (was a hard-coded 20,000); v5 serializes to about 24,200 characters. |
+| Tests | New `tests/test_profile_size_limit.py` (2 tests). `pytest -q` 1487 passed; `ruff check .` and `ruff format --check` clean; `git diff --check` clean. |
+| Effect | Every assessment under v4 is stale until carried over (`judge-import --carry-over`) or re-judged against v5. |
+
 ## 2026-12-21 — Result watcher: cloud results imported within 10 minutes (commit `c903366`, tag `result-watcher`)
 
 | Item | Result |

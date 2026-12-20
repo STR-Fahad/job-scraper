@@ -20,6 +20,9 @@ from pypdf.errors import PdfReadError
 from .experience import format_months, months_from_years
 
 PROFILE_SCHEMA = "candidate-v1"
+# Upper bound on the serialized professional profile (raised from 20,000 on 2026-12-21 so
+# the v5 work-experience evidence fits; user decision).
+MAX_PROFILE_CHARS = 30_000
 SECTION = re.compile(
     r"^(?:professional |work )?(experience|employment|skills|technical skills|"
     r"projects|education|certifications)\s*:?$",
@@ -185,8 +188,10 @@ def assert_sanitized(profile: CandidateProfile) -> None:
 def profile_json(profile: CandidateProfile) -> str:
     assert_sanitized(profile)
     result = json.dumps(profile.model_dump(), sort_keys=True, ensure_ascii=False)
-    if len(result) > 20_000:
-        raise ValueError("Professional profile exceeds 20,000 characters; shorten it locally")
+    if len(result) > MAX_PROFILE_CHARS:
+        raise ValueError(
+            f"Professional profile exceeds {MAX_PROFILE_CHARS:,} characters; shorten it locally"
+        )
     return result
 
 
