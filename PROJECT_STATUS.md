@@ -2,6 +2,15 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-21 — Result watcher: cloud results imported within 10 minutes (commit `c903366`, tag `result-watcher`)
+
+| Item | Result |
+|---|---|
+| Code | New `job_scraper/resultwatch.py` (`incoming`, `classify`, `watch`, `run_and_log`); `scripts/nightly.sh watch` step with a non-blocking lock. Fix: `nightly.sh` passed `load_settings` a string, so the `sync` step would have failed; now `Path("config.toml")`. |
+| Tests | New `tests/test_resultwatch.py` (4 tests with a real bare repo and clones). `pytest -q` 1485 passed; `ruff check .` and `ruff format --check .` clean; `pip check` clean; `bash -n` and `git diff --check` clean. |
+| Server | Files copied ahead of this commit; one real run took 5 s and found nothing new (nothing logged); cron `*/10 * * * *`. `sync` settings load verified on the server. Server checkout still differs from GitHub until this commit is pushed and pulled there. |
+| Not verified | A real import by the watcher (no judge, CV Writer or link checker had pushed since); the 02:30 `collect` and 05:45 `sync` first runs are tonight. The dashboard's My Links button also uses the judging clone, so a simultaneous git pull can fail once and is retried on the next run. |
+
 ## 2026-12-21 — My Links tab, deployed and tested (commits `37ba955`, `e46f667`; tags `my-links-tab`, `my-links-fast-check`)
 
 | Item | Result |
