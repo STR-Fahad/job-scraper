@@ -281,6 +281,12 @@ def main(argv=None):
         default=None,
         help="Re-judge queue file (one id per line): up to --count ids go ahead of new jobs",
     )
+    cloud_out.add_argument(
+        "--chunk-size",
+        type=positive_int,
+        default=None,
+        help="Jobs per chunk (overrides --chunks; the chunk count follows from the job count)",
+    )
     cloud_in = sub.add_parser(
         "judging-import", help="Validate (and with --apply save) verdicts pushed by cloud judges"
     )
@@ -390,6 +396,7 @@ def main(argv=None):
                 judgments_dir=args.judgments_dir,
                 job_ids=[int(x) for x in args.jobs.split(",") if x.strip()],
                 queue=args.queue,
+                chunk_size=args.chunk_size,
             )
             print(json.dumps(result, indent=2, default=str))
             return 0

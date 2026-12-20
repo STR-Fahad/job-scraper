@@ -207,6 +207,7 @@ def export_batch(
     job_ids=(),
     label="",
     queue=None,
+    chunk_size=None,
 ) -> dict:
     """Export the next `count` unjudged jobs (plan order) into `repo`; returns what was written.
 
@@ -263,7 +264,12 @@ def export_batch(
                 and item["job_id"] not in explicit
             ][:count]
         )
-        size = -(-len(picked) // max(1, chunks)) if picked else 0
+        if not picked:
+            size = 0
+        elif chunk_size:  # fixed jobs per chunk; the chunk count follows from the job count
+            size = max(1, int(chunk_size))
+        else:
+            size = -(-len(picked) // max(1, chunks))
         prefix = f"chunk-{label}-{stamp}" if label else f"chunk-{stamp}"
         existing = len(list((repo / "chunks").glob(f"{prefix}-*.txt")))
         for position, job_id in enumerate(picked):

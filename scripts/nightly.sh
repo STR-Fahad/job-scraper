@@ -1,6 +1,6 @@
 #!/bin/bash
 # Nightly server steps, run by cron (times are Pakistan time; cron on the VPS uses UTC):
-#   collect   02:30  collection, screening, judging plan, CV batch, then export new jobs to the judges
+#   collect   02:30  collection, screening, judging plan, CV batch, then export every waiting job
 #   sync      05:45  import judge verdicts, dead-link sync, then the CV batch (queues the CV Writer)
 #   cvimport  07:30  CV batch again: imports what the CV Writer wrote
 #   watch     every 10 min: import cloud results soon after they are pushed (job_scraper.resultwatch)
@@ -30,8 +30,10 @@ fi
 
 export_jobs() {
   git -C "$repo" pull -q --rebase origin main || { echo "judging repo pull failed"; return 1; }
-  "$py" -m job_scraper judging-export --repo "$repo" --count "${JUDGE_EXPORT_COUNT:-200}" \
-    --chunks "${JUDGE_EXPORT_CHUNKS:-20}" --queue work/rejudge_queue.txt 2>&1 | tail -15
+  # Every waiting job goes out (re-judge queue first), 10 per chunk; the judges keep claiming
+  # chunks until none is left (user decision 2026-12-21: no 200-job cap per night).
+  "$py" -m job_scraper judging-export --repo "$repo" --count "${JUDGE_EXPORT_COUNT:-100000}" \
+    --chunk-size "${JUDGE_EXPORT_CHUNK_SIZE:-10}" --queue work/rejudge_queue.txt 2>&1 | tail -15
   git -C "$repo" add -A jobs packets chunks profile.json tool README.md JUDGING_RULES.md
   if git -C "$repo" diff --cached --quiet; then
     echo "JUDGING EXPORT: nothing new for the judges"

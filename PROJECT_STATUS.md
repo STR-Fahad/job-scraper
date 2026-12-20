@@ -2,6 +2,16 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-21 — Every waiting job goes to the judges; nightly.sh executable again
+
+| Item | Result |
+|---|---|
+| Problem | Pulling `ddae49b` rewrote `scripts/nightly.sh` as mode 644 (Git stored 100644), so cron could not run it: the 21:30 UTC `collect` and the `*/10` watcher failed silently (no MTA). Fixed on the server with `chmod +x` and in Git as mode 100755. |
+| Change | `judging-export --chunk-size N` (fixed jobs per chunk, chunk count derived). `nightly.sh collect` exports every waiting job (`--count 100000 --chunk-size 10 --queue work/rejudge_queue.txt`), re-judge queue first; the judges' claiming loop keeps taking chunks until none is left. User decision: no 200-job cap per night. |
+| Tonight | Collect started by hand at 21:38 UTC with `JUDGE_EXPORT_COUNT=100000 JUDGE_EXPORT_CHUNKS=200` (code before this change), to send everything before the judges' 23:07 UTC run. |
+| Tests | New `test_chunk_size_sets_jobs_per_chunk_and_the_chunk_count_follows`. `pytest -q` 1489 passed; Ruff check and format clean; `pip check` clean; `bash -n scripts/nightly.sh` OK; `git diff --check` clean. |
+| Limit | The judges still work about 55 minutes per run each, so a large export is judged over several nights; nothing is dropped. |
+
 ## 2026-12-21 — v5 deployed, Eligible/To review carried over, re-judge queue
 
 | Item | Result |

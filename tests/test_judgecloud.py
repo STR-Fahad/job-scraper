@@ -100,6 +100,17 @@ def test_rejudge_queue_goes_first_and_leaves_the_file_as_it_is_exported(tmp_path
     assert third["exported"] == [] and "queue" not in third
 
 
+def test_chunk_size_sets_jobs_per_chunk_and_the_chunk_count_follows(tmp_path):
+    database, ids, repo, judgments = _setup(tmp_path)
+    result = judgecloud.export_batch(
+        database, CONFIG, repo, count=100000, chunks=20, judgments_dir=judgments, chunk_size=1
+    )
+    assert sorted(result["exported"]) == sorted(ids.values())
+    assert len(result["chunks"]) == 2  # one job per chunk, not 20 chunks
+    for name in result["chunks"]:
+        assert len((repo / "chunks" / name).read_text(encoding="utf-8").split()) == 1
+
+
 def test_export_scans_for_expired_jobs_once_not_per_job(tmp_path, monkeypatch):
     database, ids, repo, judgments = _setup(tmp_path)
     scans = []
