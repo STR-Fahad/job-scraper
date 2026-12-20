@@ -275,6 +275,12 @@ def main(argv=None):
     cloud_out.add_argument(
         "--jobs", default="", help="Comma-separated job ids to (re-)export first, even if judged"
     )
+    cloud_out.add_argument(
+        "--queue",
+        type=Path,
+        default=None,
+        help="Re-judge queue file (one id per line): up to --count ids go ahead of new jobs",
+    )
     cloud_in = sub.add_parser(
         "judging-import", help="Validate (and with --apply save) verdicts pushed by cloud judges"
     )
@@ -383,6 +389,7 @@ def main(argv=None):
                 chunks=args.chunks,
                 judgments_dir=args.judgments_dir,
                 job_ids=[int(x) for x in args.jobs.split(",") if x.strip()],
+                queue=args.queue,
             )
             print(json.dumps(result, indent=2, default=str))
             return 0

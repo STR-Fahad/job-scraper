@@ -68,6 +68,38 @@ def test_export_writes_jobs_packets_chunks_profile_and_the_checker(tmp_path):
     assert again["exported"] == []
 
 
+def test_rejudge_queue_goes_first_and_leaves_the_file_as_it_is_exported(tmp_path):
+    database, ids, repo, judgments = _setup(tmp_path)
+    one, two = ids["one"], ids["two"]
+    judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)
+    (repo / "verdicts").mkdir()
+    (repo / "verdicts" / f"{one}.json").write_text("{}", encoding="utf-8")
+    queue = tmp_path / "rejudge_queue.txt"
+    queue.write_text(f"{one}\n{two}\n{one}\n999999\n", encoding="utf-8")
+
+    # count=1: only the first queued job goes, even though it was exported and judged before
+    first = judgecloud.export_batch(
+        database, CONFIG, repo, count=1, chunks=1, judgments_dir=judgments, queue=queue
+    )
+    assert first["exported"] == [one] and first["queue"] == {"exported": 1, "left": 2}
+    assert queue.read_text(encoding="utf-8").split() == [str(two), "999999"]
+    assert not (repo / "verdicts" / f"{one}.json").exists()  # sent back as unjudged
+
+    second = judgecloud.export_batch(
+        database, CONFIG, repo, count=5, chunks=1, judgments_dir=judgments, queue=queue
+    )
+    assert second["exported"] == [two] and list(second["refused"]) == [999999]
+    assert second["queue"] == {"exported": 1, "left": 0}  # a refused id leaves too
+    assert queue.read_text(encoding="utf-8") == ""
+
+    # an empty or missing queue changes nothing
+    queue.unlink()
+    third = judgecloud.export_batch(
+        database, CONFIG, repo, count=5, chunks=1, judgments_dir=judgments, queue=queue
+    )
+    assert third["exported"] == [] and "queue" not in third
+
+
 def test_export_scans_for_expired_jobs_once_not_per_job(tmp_path, monkeypatch):
     database, ids, repo, judgments = _setup(tmp_path)
     scans = []

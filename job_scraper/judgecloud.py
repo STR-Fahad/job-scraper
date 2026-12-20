@@ -206,12 +206,23 @@ def export_batch(
     wait=15,
     job_ids=(),
     label="",
+    queue=None,
 ) -> dict:
     """Export the next `count` unjudged jobs (plan order) into `repo`; returns what was written.
 
     `job_ids` are exported first, even when already exported or judged (a re-judge): their old
-    `verdicts/N.json` and `N.skipped.txt` are removed so a cloud judge sees them as unjudged."""
+    `verdicts/N.json` and `N.skipped.txt` are removed so a cloud judge sees them as unjudged.
+
+    `queue` names a re-judge queue file (one job id per line, 2026-12-21). Up to `count` of its
+    ids are exported like `job_ids`, ahead of new jobs, which only fill the room left. Ids that
+    were exported or refused leave the file; the rest wait for the next export."""
     repo = Path(repo)
+    queued, taken = _read_queue(queue), []
+    if queued:
+        named = {int(j) for j in job_ids}
+        taken = [j for j in queued if j not in named][:count]
+        job_ids = [*job_ids, *taken]
+        count -= len(taken)
     for attempt in range(attempts):
         try:
             store = Store(database)
@@ -285,13 +296,34 @@ def export_batch(
     (repo / "README.md").write_text(README, encoding="utf-8")
     (repo / "JUDGING_RULES.md").write_text(CLOUD_RULES, encoding="utf-8")
     (repo / ".gitignore").write_text("__pycache__/\n*.pyc\n*.pdf\n*.tex\n", encoding="utf-8")
-    return {
+    result = {
         "exported": exported,
         "refused": refused,
         "chunks": chunk_files,
         "code_files": bundle_code(repo),
         "profile_hash": profile["profile_hash"][:12],
     }
+    if queued:
+        done = set(taken) & ({*exported, *refused})
+        left = [j for j in queued if j not in done]
+        _write_queue(queue, left)
+        result["queue"] = {"exported": len(done & set(exported)), "left": len(left)}
+    return result
+
+
+def _read_queue(path) -> list[int]:
+    """Job ids from a re-judge queue file, in order, once each (a missing file is empty)."""
+    if not path or not Path(path).exists():
+        return []
+    ids = (int(x) for x in Path(path).read_text(encoding="utf-8").split() if x.strip())
+    return list(dict.fromkeys(ids))
+
+
+def _write_queue(path, ids) -> None:
+    path = Path(path)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(f"{j}\n" for j in ids), encoding="utf-8")
+    tmp.replace(path)
 
 
 def _exported_text(repo, job_id) -> str | None:

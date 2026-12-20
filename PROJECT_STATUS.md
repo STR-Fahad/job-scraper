@@ -2,6 +2,16 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-21 — v5 deployed, Eligible/To review carried over, re-judge queue
+
+| Item | Result |
+|---|---|
+| Deployed | Commit `f85b8c3` (tag `profile-v5-cap`) pulled on the VPS; v5 profile copied to `data/candidate-profile.json` (v4 kept as `data/candidate-profile-v4-before-v5.json`); dashboard restarted, HTTP 200. |
+| Carry-over | v4 tabs rebuilt from a private DB copy with the v4 profile (`work/v4snap/`, scripts `work/v4tabs.py`, `work/carry_over.py`). Of 45 judged Eligible/To review jobs, 34 carried over with `judge.import_judgment(carry_over=True)`; 11 failed because their cited CV segment ids changed in v5 (4132, 4982, 7098, 10853, 17653, 18277, 19633, 20390, 34045, 35391, 36339) and are queued for re-judging. |
+| Re-judge queue | New `judging-export --queue FILE`: up to `--count` queued ids are exported first (old verdict removed, like `--jobs`), new jobs fill only the room left; exported and refused ids leave the file. `nightly.sh collect` passes `--queue work/rejudge_queue.txt`. Server queue: 1,605 jobs (11 failed carry-overs, 442 Unverified, 238 poor fit, 16 cannot reach a suitable fit, 898 judge-Ineligible; user choice). Not queued: 534 experience gap and 335 out of scope (v5 cannot change them), user "not for me" picks, 42 Too senior. About 8 nights at 200; new jobs wait meanwhile. |
+| Tests | `tests/test_judgecloud.py::test_rejudge_queue_goes_first_and_leaves_the_file_as_it_is_exported`. `pytest -q` 1488 passed; Ruff check and format clean; `pip check` clean; `git diff --check` clean. |
+| Not verified | The first real queued export runs at the 02:30 `collect`; the 05:45 sync re-checks all ~3,260 old verdicts against v5 once (they are refused with `profile_hash_mismatch`, expected) and may run long. |
+
 ## 2026-12-21 — Approved profile v5 and a 30,000-character profile cap
 
 | Item | Result |

@@ -31,7 +31,7 @@ fi
 export_jobs() {
   git -C "$repo" pull -q --rebase origin main || { echo "judging repo pull failed"; return 1; }
   "$py" -m job_scraper judging-export --repo "$repo" --count "${JUDGE_EXPORT_COUNT:-200}" \
-    --chunks "${JUDGE_EXPORT_CHUNKS:-20}" 2>&1 | tail -15
+    --chunks "${JUDGE_EXPORT_CHUNKS:-20}" --queue work/rejudge_queue.txt 2>&1 | tail -15
   git -C "$repo" add -A jobs packets chunks profile.json tool README.md JUDGING_RULES.md
   if git -C "$repo" diff --cached --quiet; then
     echo "JUDGING EXPORT: nothing new for the judges"
