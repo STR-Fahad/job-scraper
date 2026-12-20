@@ -16,7 +16,6 @@ import sys
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
@@ -128,8 +127,7 @@ class Dashboard:
                 f"Sent {done['sent']} job(s) to the judges." if done["sent"] else ""
             )
             if check:
-                settings = SimpleNamespace(database=self.database, matching=self.matching)
-                note = judgesync.summary(judgesync.sync_verdicts(settings, repo=repo))
+                note = mylinks.check_results(self.database, self.matching, repo)
             self.links_note = note
         except Exception as exc:  # shown on the page; the next action tries again
             print(f"my links error: {type(exc).__name__}: {exc}", file=sys.stderr)

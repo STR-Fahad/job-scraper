@@ -21,7 +21,7 @@ from bs4 import BeautifulSoup
 
 from .http import HttpClient
 from .judge import MODEL_PREFIX, JudgmentError
-from .judgecloud import export_batch
+from .judgecloud import export_batch, import_verdicts
 from .linkcheck import COMMON_MARKERS
 from .models import Job, canonical_url
 from .storage import Store
@@ -416,6 +416,26 @@ def process(database, config, repo, *, http=None, guard=_public_host) -> dict:
             else:
                 _set(store, request_id, "sent", sent=True)
     return {"sent": 0 if failure else len(result["exported"]), "problem": failure}
+
+
+# --- results ----------------------------------------------------------------------------
+
+
+def check_results(database, config, repo) -> str:
+    """Pull the judging repo and import the verdicts for added links only (takes seconds; the
+    nightly sync still imports everything)."""
+    if repo is None:
+        return "No judging repo on this machine (work/judging-repo)"
+    with Store(database) as store:
+        ensure_schema(store)
+        query = "SELECT job_id FROM link_requests WHERE status='sent' AND job_id IS NOT NULL"
+        wanted = [row[0] for row in store.db.execute(query)]
+    _must(repo, "pull", "-q", "--rebase", "--autostash", "origin", "main")
+    report = import_verdicts(database, config, repo, apply=True, only=wanted)
+    note = f"Checked: {len(report['accepted'])} new verdict(s) for your links."
+    if report["rejected"]:
+        note += f" {len(report['rejected'])} failed the checker."
+    return note
 
 
 # --- listing ----------------------------------------------------------------------------

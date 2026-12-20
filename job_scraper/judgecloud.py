@@ -349,11 +349,13 @@ def import_verdicts(
     replace=(),
     progress=None,
     cache_path=None,
+    only=None,
 ) -> dict:
     """Validate (and with `apply` save) every pushed verdict that is not already saved.
 
     `replace` lists job ids whose saved verdict a re-judge supersedes: they skip the "already
-    saved" check and are saved as a new revision (the old row stays).
+    saved" check and are saved as a new revision (the old row stays). `only`, when given, limits
+    the run to those job ids.
 
     `progress(done, total)`, when given, is called before each verdict file and once at the end.
 
@@ -388,6 +390,9 @@ def import_verdicts(
             except Exception:  # no approved profile and the like: check everything the slow way
                 cache = None
         files = sorted((repo / "verdicts").glob("*.json"))
+        if only is not None:
+            wanted = {str(int(job_id)) for job_id in only}
+            files = [path for path in files if path.stem in wanted]
         try:
             for position, path in enumerate(files):
                 if progress:

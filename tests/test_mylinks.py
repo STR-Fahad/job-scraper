@@ -211,3 +211,18 @@ def test_a_list_of_jobs_is_not_one_job():
     html = "<html><title>100 Junior Developer Job Vacancies | Board</title><main>{}</main></html>"
     with pytest.raises(mylinks.Unreadable):
         mylinks.read_posting(html.format("<p>Developer wanted in Lahore today.</p>" * 40), URL)
+
+
+def test_checking_results_imports_only_the_added_links(tmp_path, monkeypatch):
+    database, repo, _ = _setup(tmp_path)
+    _add(database, URL)
+    _run(database, repo, {URL: Probe(200, text=_ld())})
+    seen = {}
+
+    def fake(database, config, repo, **kwargs):
+        seen.update(kwargs)
+        return {"accepted": [], "rejected": {}}
+
+    monkeypatch.setattr(mylinks, "import_verdicts", fake)
+    assert "0 new" in mylinks.check_results(database, CONFIG, repo)
+    assert seen["only"] == [_rows(database)[0]["job_id"]] and seen["apply"]

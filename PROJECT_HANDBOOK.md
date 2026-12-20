@@ -183,7 +183,7 @@ One CV per chosen job. A Claude writer writes the content as JSON; Python does e
 - Added jobs skip the relevance filter and a Module 2 rejection (`matching.picked_jobs`). The final decision rules are unchanged.
 - A link already stored reuses that job; one already judged is not sent again.
 - Page reading: schema.org `JobPosting` data first, else the page's main text. Main text is refused after a redirect to another path, on a closed-posting phrase, on a sign-in or script wall, or under 600 characters. Refused pages show **Needs text** and take a pasted title, company and description. Only public http/https addresses are opened, checked at each redirect.
-- State is the additive table `link_requests` (queued, sent, needs_text, error). **Check for results** pulls the judging repo and runs the validated verdict import; the nightly `sync` does the same.
+- State is the additive table `link_requests` (queued, sent, needs_text, error). **Check for results** pulls the judging repo and imports only the added links' verdicts; the nightly `sync` imports everything.
 - This is the only dashboard page that uses the network, and only after a button press.
 
 ## Module 3 Final Suitability Decision (`decision.py`, `final-v1`)
