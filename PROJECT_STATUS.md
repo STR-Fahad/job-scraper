@@ -2,6 +2,13 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-21 — Nightly export limit fixed
+
+| Item | Result |
+|---|---|
+| Problem | `8c2903f` made `nightly.sh` ask for `--count 100000`, but `judging-export` accepts at most 10000. The hand-started export on 2026-12-20 failed for this reason, so Judges A and B had nothing to judge. |
+| Change | `nightly.sh` default is now `--count 10000`; a test checks the script's default against the command's limit. If more than 10000 jobs ever wait, the rest go the next night. |
+
 ## 2026-12-21 — Every waiting job goes to the judges; nightly.sh executable again
 
 | Item | Result |

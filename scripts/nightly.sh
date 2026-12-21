@@ -32,7 +32,7 @@ export_jobs() {
   git -C "$repo" pull -q --rebase origin main || { echo "judging repo pull failed"; return 1; }
   # Every waiting job goes out (re-judge queue first), 10 per chunk; the judges keep claiming
   # chunks until none is left (user decision 2026-12-21: no 200-job cap per night).
-  "$py" -m job_scraper judging-export --repo "$repo" --count "${JUDGE_EXPORT_COUNT:-100000}" \
+  "$py" -m job_scraper judging-export --repo "$repo" --count "${JUDGE_EXPORT_COUNT:-10000}" \
     --chunk-size "${JUDGE_EXPORT_CHUNK_SIZE:-10}" --queue work/rejudge_queue.txt 2>&1 | tail -15
   git -C "$repo" add -A jobs packets chunks profile.json tool README.md JUDGING_RULES.md
   if git -C "$repo" diff --cached --quiet; then

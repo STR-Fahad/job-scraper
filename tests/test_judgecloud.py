@@ -1,12 +1,14 @@
 """Cloud judging: export to a repo folder, check offline, import here (synthetic data only)."""
 
 import json
+import re
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 from test_judge import CONFIG, DESCRIPTION, _verdict, _world
 
-from job_scraper import judgecloud
+from job_scraper import cli, judgecloud
 from job_scraper.storage import Store
 
 
@@ -426,3 +428,9 @@ def test_a_job_that_changed_after_its_verdict_is_exported_again_once(tmp_path):
         "rejected"
     ]  # no `replace` needed: it is a verdict of new text
     assert export() == []
+
+
+def test_the_nightly_export_count_is_one_the_command_accepts():
+    script = (Path(__file__).parents[1] / "scripts" / "nightly.sh").read_text(encoding="utf-8")
+    default = re.search(r"JUDGE_EXPORT_COUNT:-(\d+)", script)[1]
+    assert cli.positive_int(default) == int(default)
