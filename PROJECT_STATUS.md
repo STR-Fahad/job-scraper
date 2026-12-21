@@ -2,6 +2,15 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-22 — One copy per country of a repeated posting
+
+| Item | Result |
+|---|---|
+| Problem | RemoteJobs listed one Bluelight Consulting DevOps role for almost every Latin American city: 198 of the 2,002 jobs sent on 2026-12-21 were that role. |
+| Change | `judgeplan.fold_repeats`: same company, same title (word order ignored), 90%+ shared description words, same countries and workplace type -> only the first is planned; a new copy of a judged posting is not planned either. Unclear, worldwide and Pakistan locations, changed jobs and My Links jobs are never folded. Nothing is stored or deleted: copies stay in the database as not judged. |
+| Tried | On the 2,002 jobs, read-only: 212 dropped (178 Bluelight). 88 of them had a verdict to compare with the kept copy's; 0 differed. `pytest -q` 1495 passed, Ruff clean. |
+| Limit | Applies to new exports only; a re-judge queue or `--jobs` list is sent as given. |
+
 ## 2026-12-22 — Re-judge exports push the removed verdicts
 
 | Item | Result |

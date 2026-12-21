@@ -128,3 +128,76 @@ def test_write_plan_creates_the_chunked_file(tmp_path):
     assert result["counts"]["to judge"] == 12
     assert "## Batch 201" in text and "- Chunk 1:" in text and "- Chunk 2:" in text
     assert text.count("tier 1") >= 12
+
+
+def _listing(job_id, city, title="DevOps Engineer - Latin America, Remote", **kw):
+    row = {"job_id": job_id, "title": title, "company": "Blue Co", "outdated": kw.get("outdated")}
+    payload = {
+        "location": [city],
+        "workplace_type": "remote",
+        "description": kw.get("text", BODY) + f" https://board.test/{job_id}",
+    }
+    return row, payload
+
+
+def _fold(listings, judged=(), keep=frozenset()):
+    payloads = {row["job_id"]: payload for row, payload in [*listings, *judged]}
+    rows, dropped = judgeplan.fold_repeats(
+        [row for row, _ in listings],
+        [{k: v for k, v in row.items() if k != "outdated"} for row, _ in judged],
+        payloads.get,
+        keep,
+    )
+    assert dropped == len(listings) - len(rows)
+    return [row["job_id"] for row in rows]
+
+
+def test_one_copy_per_country_of_a_posting_listed_for_many_cities():
+    listings = [
+        _listing(1, "Cordoba, Argentina"),
+        _listing(2, "Salta, Argentina"),
+        _listing(3, "Lima, Peru"),
+        _listing(4, "Mendoza, Argentina", title="DevOps Engineer - Remote, Latin America"),
+    ]
+    assert _fold(listings) == [1, 3]
+
+
+def test_a_new_copy_of_a_judged_posting_is_not_sent_again():
+    judged = [_listing(1, "Cordoba, Argentina")]
+    assert _fold([_listing(2, "Salta, Argentina")], judged) == []
+    assert _fold([_listing(2, "Lima, Peru")], judged) == [2]
+
+
+def test_listings_that_may_differ_for_the_candidate_are_all_kept():
+    for city in ("Worldwide", "Remote", "Lahore, Pakistan", "Remote Spain"):
+        assert _fold([_listing(1, city), _listing(2, city)]) == [1, 2]
+    other = "A completely different role that manages office suppliers and travel bookings."
+    assert _fold([_listing(1, "Lima, Peru"), _listing(2, "Cusco, Peru", text=other)]) == [1, 2]
+    pair = [_listing(1, "Lima, Peru"), _listing(2, "Cusco, Peru")]
+    assert _fold(pair, keep={2}) == [1, 2]  # added by hand
+    assert _fold([pair[0], _listing(2, "Cusco, Peru", outdated="abc")]) == [1, 2]
+
+
+def test_the_plan_counts_repeats_and_keeps_one(tmp_path):
+    with Store(tmp_path / "jobs.sqlite3") as store:
+        for number, city in enumerate(("Lima, Peru", "Cusco, Peru"), 1):
+            store.upsert(
+                job(
+                    source="remotejobs",
+                    board="",
+                    source_id=str(number),
+                    source_url=f"https://example.test/jobs/{number}",
+                    title="Backend Python Engineer",
+                    company="Blue Co",
+                    description="Build and maintain Python web APIs for our product. "
+                    + ENGLISH_POSTING,
+                    location=[city],
+                    workplace_type="remote",
+                )
+            )
+        process_jobs(store)
+        matching.ensure_schema(store)
+        population = len(matching.candidates(store))
+        plan = judgeplan.build_plan(store)
+    assert population == 2 and len(plan["jobs"]) == 1
+    assert plan["counts"]["same posting for another city"] == 1

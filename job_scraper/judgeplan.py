@@ -6,6 +6,8 @@ of the plan when it:
     text or status changed after it was judged has no valid verdict, so it is planned again),
   * is a copy of another source's posting (`duplicates`: linked by `process`, folded under the
     job it copies, which is judged instead),
+  * repeats a posting the same company lists for another city of the same country (see
+    `fold_repeats`; one company listed one job for 99 cities on 2026-12-21),
   * has a senior-type title (staff, lead, manager, architect, ...), see `decision.SENIOR_TITLE`,
   * is clearly not written in English (`language.foreign_language`),
   * is not active and listed, or is not in the matching population (Module 2 Ineligible, not
@@ -22,7 +24,7 @@ from pathlib import Path
 
 from . import matching
 from .decision import PROFILE_GAP_TITLE, SENIOR_TITLE
-from .duplicates import read_links
+from .duplicates import _countries, normalize_company, normalize_title, read_links, similarity
 from .judge import MODEL_PREFIX
 from .language import foreign_language
 from .storage import Store
@@ -70,6 +72,56 @@ def tier(title) -> int:
     return 1 if PROFILE_TITLE.search(title or "") else 2
 
 
+SAME_TEXT = 0.9  # share of words two listings of one posting have in common
+HOME = "PK"  # cities matter here, so these listings are never folded
+
+
+def _group(row) -> tuple:
+    """Company and title, ignoring word order ("Remote, Latin America" / "Latin America, Remote")."""
+    return normalize_company(row["company"]), " ".join(
+        sorted(normalize_title(row["title"]).split())
+    )
+
+
+def _place(payload):
+    """The countries a listing names, or None when they are not certain (then it is not folded)."""
+    found = _countries(payload.get("location") or [])
+    return None if not found or HOME in found else (found, payload.get("workplace_type"))
+
+
+def fold_repeats(rows, judged, load, keep=frozenset()) -> tuple[list[dict], int]:
+    """Drop rows repeating another listing of the same posting in the same country.
+
+    `judged` are jobs that already have a verdict: a new copy of one is dropped too. `load` returns
+    a job's payload. A listing whose country is unclear, says worldwide or is Pakistan always stays,
+    as do the job ids in `keep`, so a copy that may differ for this candidate is still judged."""
+    groups: dict[tuple, list] = {}
+    for row in sorted(rows, key=lambda r: r["job_id"]):
+        groups.setdefault(_group(row), []).append(row)
+    known: dict[tuple, list] = {}
+    for row in judged:
+        if (key := _group(row)) in groups:
+            known.setdefault(key, []).append(row)
+    dropped = set()
+    for key, members in groups.items():
+        if not key[0] or len(members) + len(known.get(key, ())) < 2:
+            continue
+        seen = []
+        for row in [*known.get(key, ()), *members]:
+            payload = load(row["job_id"])
+            place = _place(payload)
+            if place is None:
+                continue
+            words = set(re.findall(r"\w+", (payload.get("description") or "").lower()))
+            repeat = any(place == p and similarity(words, w) >= SAME_TEXT for p, w in seen)
+            # A job judged before whose text changed since needs its own new verdict.
+            if repeat and "outdated" in row and not row["outdated"] and row["job_id"] not in keep:
+                dropped.add(row["job_id"])
+            else:
+                seen.append((place, words))
+    return [r for r in rows if r["job_id"] not in dropped], len(dropped)
+
+
 def build_plan(store, *, skipped=frozenset(), elsewhere=frozenset()) -> dict:
     """The jobs to judge, in order, and how many each filter removed."""
     with store.snapshot():  # other programs may be saving while this reads
@@ -84,7 +136,12 @@ def _build_plan(store, skipped, elsewhere) -> dict:
     ):
         judged.setdefault(job_id, set()).add(fingerprint)
     copies = read_links(store.db)
-    left_out, rows = Counter(), []
+
+    def load(job_id) -> dict:
+        row = store.db.execute("SELECT payload FROM jobs WHERE id=?", (job_id,)).fetchone()
+        return json.loads(row[0])
+
+    left_out, rows, done = Counter(), [], []
     for job in matching.candidates(store):
         left_out["population"] += 1
         job_id = job["job_id"]
@@ -92,6 +149,7 @@ def _build_plan(store, skipped, elsewhere) -> dict:
         outdated = fingerprint is not None and fingerprint not in judged[job_id]
         if job_id in judged and not outdated:
             left_out["already judged"] += 1
+            done.append(job)
         elif job_id in skipped:
             left_out["logged as skipped"] += 1
         elif job_id in elsewhere and not outdated:  # an old plan covers the old text only
@@ -103,9 +161,7 @@ def _build_plan(store, skipped, elsewhere) -> dict:
         elif SENIOR_TITLE.search(job["title"] or ""):
             left_out["senior title"] += 1
         else:
-            payload = json.loads(
-                store.db.execute("SELECT payload FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
-            )
+            payload = load(job_id)
             description = payload.get("description") or ""
             if foreign_language(f"{job['title']} {description}"):
                 left_out["not English"] += 1
@@ -120,6 +176,9 @@ def _build_plan(store, skipped, elsewhere) -> dict:
                         "tier": tier(job["title"]),
                     }
                 )
+    rows, repeats = fold_repeats(rows, done, load, matching.picked_jobs(store.db))
+    if repeats:
+        left_out["same posting for another city"] = repeats
     rows.sort(key=lambda r: (r["tier"], r["workplace"] != "remote", r["job_id"]))
     left_out["to judge"] = len(rows)
     left_out["of these, judged before but changed since"] = sum(bool(r["outdated"]) for r in rows)
