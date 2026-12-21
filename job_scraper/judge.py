@@ -234,9 +234,23 @@ def _context(store, config: MatchingConfig, job_id: int) -> dict:
         "people": people,
         "by_id": {segment.id: segment for segment in people},
         "inventory": extract_requirements(content["description"]) + location_items(content),
-        "catalog": build_skill_catalog(people),
+        "catalog": skill_catalog(people),
         "restricted": bool(manual and manual.get("effective_status") == "confirmed_restricted"),
     }
+
+
+_CATALOGS: dict[tuple, list] = {}
+
+
+def skill_catalog(people) -> list:
+    """`build_skill_catalog` for the CV segments, built once per profile (it takes about a
+    second and is the same for every job judged against one profile)."""
+    key = tuple((s.id, s.field, s.text) for s in people)
+    if key not in _CATALOGS:
+        if len(_CATALOGS) > 8:
+            _CATALOGS.clear()
+        _CATALOGS[key] = build_skill_catalog(people)
+    return list(_CATALOGS[key])
 
 
 def context_from_data(job: dict, profile: dict) -> dict:
@@ -260,7 +274,7 @@ def context_from_data(job: dict, profile: dict) -> dict:
         "people": people,
         "by_id": {segment.id: segment for segment in people},
         "inventory": extract_requirements(content["description"]) + location_items(content),
-        "catalog": build_skill_catalog(people),
+        "catalog": skill_catalog(people),
         "restricted": bool(job.get("restricted")),
     }
 

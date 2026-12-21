@@ -440,3 +440,24 @@ def test_the_nightly_push_includes_removed_verdicts():
     script = (Path(__file__).parents[1] / "scripts" / "nightly.sh").read_text(encoding="utf-8")
     (added,) = re.findall(r'^\s*git -C "\$repo" add -A (.+)$', script, re.M)
     assert {"jobs", "packets", "chunks", "verdicts", "profile.json"} <= set(added.split())
+
+
+def test_an_import_scans_for_expired_jobs_once(tmp_path, monkeypatch):
+    database, ids, repo, judgments = _setup(tmp_path)
+    judgecloud.export_batch(database, CONFIG, repo, count=2, chunks=1, judgments_dir=judgments)
+    for job_id in ids.values():
+        packet = _full_packet(repo, job_id)
+        (repo / "verdicts").mkdir(exist_ok=True)
+        (repo / "verdicts" / f"{job_id}.json").write_text(json.dumps(_verdict(packet)), "utf-8")
+    scans = []
+    real = Store.expire_jobs
+
+    def counted(self, now=None):
+        if not (self._reading or self._expiry_paused):
+            scans.append(1)
+        return real(self, now)
+
+    monkeypatch.setattr(Store, "expire_jobs", counted)
+    report = judgecloud.import_verdicts(database, CONFIG, repo, apply=True)
+    assert len(report["accepted"]) == 1 and len(report["rejected"]) == 1  # as in the tests above
+    assert len(scans) <= 2  # opening the database and the one scan before the verdicts

@@ -428,6 +428,8 @@ def import_verdicts(
             except Exception:  # no approved profile and the like: check everything the slow way
                 cache = None
         files = sorted((repo / "verdicts").glob("*.json"))
+        checked = store.expiry_checked()  # the 2-second expiry scan once, not per verdict
+        checked.__enter__()
         if only is not None:
             wanted = {str(int(job_id)) for job_id in only}
             files = [path for path in files if path.stem in wanted]
@@ -490,6 +492,7 @@ def import_verdicts(
                     if keys:
                         cache.put(job_id, *keys, "rejected", why=report["rejected"][job_id])
         finally:
+            checked.__exit__(None, None, None)
             if cache is not None:
                 cache.save()
         if progress:

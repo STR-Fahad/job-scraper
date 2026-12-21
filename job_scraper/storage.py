@@ -88,6 +88,7 @@ class Store:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self._reading = False
+        self._expiry_paused = False
         try:
             with WriterLock(path, wait=SETUP_SECONDS):
                 self._open(path)
@@ -121,6 +122,17 @@ class Store:
         finally:
             self._reading = False
             self.db.commit()
+
+    @contextmanager
+    def expiry_checked(self):
+        """Expire due jobs once, then skip the scan (2 s on the 4 GB database) until the block
+        ends. For a long run of many small reads and saves, such as a verdict import."""
+        self.expire_jobs()
+        self._expiry_paused = True
+        try:
+            yield
+        finally:
+            self._expiry_paused = False
 
     def task(self, name: str, wait: float = 0.0) -> WriterLock:
         """Keep a second run of the same task out for as long as this one works."""
@@ -403,7 +415,7 @@ class Store:
         return len(rows)
 
     def expire_jobs(self, now=None):
-        if self._reading:  # inside `snapshot`: done on entry, and no saving from here
+        if self._reading or self._expiry_paused:  # done on entry: `snapshot`, `expiry_checked`
             return 0
         checked = (now or datetime.now(UTC)).isoformat()
         due = self.db.execute(

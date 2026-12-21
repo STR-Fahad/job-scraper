@@ -2,6 +2,14 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-22 — Verdict import about 10x faster
+
+| Item | Result |
+|---|---|
+| Problem | On the VPS each verdict took about 12 s to save (about 5 a minute, behind the judges): the 2-second expiry scan of `job_sources` ran several times per verdict, and the CV skill catalog (about 1.3 s) was rebuilt twice per verdict. |
+| Change | `Store.expiry_checked()`: one expiry scan per `import_verdicts` run. `judge.skill_catalog`: the catalog is built once per profile and reused. |
+| Tests | New `test_an_import_scans_for_expired_jobs_once`; `pytest -q` 1496 passed, Ruff clean. |
+
 ## 2026-12-22 — One copy per country of a repeated posting
 
 | Item | Result |
