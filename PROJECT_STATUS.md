@@ -2,12 +2,14 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
-## 2026-12-21 — Nightly export limit fixed
+## 2026-12-21 — Nightly export limit fixed (commit `1d11e2e`, tag `nightly-export-limit-fix`)
 
 | Item | Result |
 |---|---|
 | Problem | `8c2903f` made `nightly.sh` ask for `--count 100000`, but `judging-export` accepts at most 10000. The hand-started export on 2026-12-20 failed for this reason, so Judges A and B had nothing to judge. |
 | Change | `nightly.sh` default is now `--count 10000`; a test checks the script's default against the command's limit. If more than 10000 jobs ever wait, the rest go the next night. |
+| Tests | `pytest -q` 1490 passed, Ruff clean. On the VPS: `1d11e2e` pulled, script executable, count accepted, `tests/test_judgecloud.py` 20 passed. |
+| Not verified | The first real export with this default is the 02:30 PKT `collect` on 2026-12-22. |
 
 ## 2026-12-21 — Every waiting job goes to the judges; nightly.sh executable again
 
