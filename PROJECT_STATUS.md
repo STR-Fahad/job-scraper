@@ -2,6 +2,13 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-22 — Re-judge exports push the removed verdicts
+
+| Item | Result |
+|---|---|
+| Problem | A re-judge deletes the job's old `verdicts/N.json`, but `nightly.sh` did not stage `verdicts`, so the test run of 2026-12-21 (2,002 jobs, all v5 packets) left 1,470 old v3/v4 verdicts on GitHub and judges would skip those jobs. |
+| Change | `nightly.sh` stages `verdicts` and pulls with `--autostash`; a test checks the staged paths. |
+
 ## 2026-12-21 — Nightly export limit fixed (commit `1d11e2e`, tag `nightly-export-limit-fix`)
 
 | Item | Result |

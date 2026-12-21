@@ -434,3 +434,9 @@ def test_the_nightly_export_count_is_one_the_command_accepts():
     script = (Path(__file__).parents[1] / "scripts" / "nightly.sh").read_text(encoding="utf-8")
     default = re.search(r"JUDGE_EXPORT_COUNT:-(\d+)", script)[1]
     assert cli.positive_int(default) == int(default)
+
+
+def test_the_nightly_push_includes_removed_verdicts():
+    script = (Path(__file__).parents[1] / "scripts" / "nightly.sh").read_text(encoding="utf-8")
+    (added,) = re.findall(r'^\s*git -C "\$repo" add -A (.+)$', script, re.M)
+    assert {"jobs", "packets", "chunks", "verdicts", "profile.json"} <= set(added.split())
