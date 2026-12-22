@@ -394,9 +394,15 @@ PROFICIENCY = re.compile(
 )
 
 
+# "Spring 2025", "Spring '25", "Spring semester": the season, not the Java framework. The profile's
+# coursework dates made the check demand Spring in three CVs (2026-12-23).
+SEASON = r"(?!,?\s+(?:of\s+)?(?:(?:19|20)\d\d\b|['’]\d\d\b|(?:semester|term|intake|break)\b))"
+
+
 def _one_term_in(term: str, text: str) -> bool:
     if term in CASE_SENSITIVE:
-        return re.search(rf"(?<![\w.]){re.escape(term)}(?![\w])", plain(text)) is not None
+        season = SEASON if term == "Spring" else ""
+        return re.search(rf"(?<![\w.]){re.escape(term)}(?![\w]){season}", plain(text)) is not None
     return _has(_fold(text), term)
 
 

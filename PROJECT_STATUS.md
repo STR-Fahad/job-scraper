@@ -2,6 +2,14 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-23 — The CV checker tells Spring the season from Spring the framework
+
+| Item | Result |
+|---|---|
+| Problem | Jobs 202, 35717 and 35718 ask for Java Spring. The profile only has "Spring 2024/2025" as dates, but `cvcheck` read that as the framework and demanded it; the writer refused to claim it and wrote `failed.txt`. The same reading would have let a CV claim Spring with that line as its source. |
+| Change | `_one_term_in`: "Spring" before a year, "semester", "term", "intake" or "break" is not the framework. Rules text unchanged, so rendered CVs stay current. |
+| Tests | New `test_spring_the_season_is_not_the_framework`. Full suite, Ruff, `pip check` and `git diff --check` clean. |
+
 ## 2026-12-23 — No cap on tailored CVs, old-profile verdicts no longer block a job
 
 | Item | Result |

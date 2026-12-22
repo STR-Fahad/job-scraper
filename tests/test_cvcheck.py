@@ -529,3 +529,22 @@ def test_a_heading_over_an_older_job_costs_more_on_a_one_page_cv():
     plain, headed = lines(1, "Work", ""), lines(1, "Work", "Teaching")
     assert headed - plain == pytest.approx(cvcheck.OLDER_JOB_HEADING_LINES)
     assert lines(2, "Work", "Teaching") - lines(2, "Work", "") == pytest.approx(1.4)
+
+
+def test_spring_the_season_is_not_the_framework():
+    for season in ("Dean's List (Spring 2024, Fall 2024 & Spring 2025).", "Coursework (Spring '25)",
+                   "Taught in the Spring semester", "Spring, 2025"):  # fmt: skip
+        assert not cvcheck._term_in("Spring", season), season
+    for framework in ("Java, Spring, Kafka", "Spring Boot services", "Spring 5 and Java 17",
+                      "Spring 2025 coursework. Built APIs with Spring."):  # fmt: skip
+        assert cvcheck._term_in("Spring", framework), framework
+
+    data = {"skills": [], "technologies": [], "experience": [],
+            "projects": [{"text": "Coursework (Spring 2025) | Python."}]}  # fmt: skip
+    brief = {"posting_technologies": ["Spring"], "unsupported_technologies": []}
+    written = cvcheck.CVContent.model_validate(content())
+    assert cvcheck.posting_terms_left_out(written, data, brief) == []
+    cited = "Vision coursework (Spring 2025) | Python."
+    report = cvcheck.Report()
+    cvcheck.claim_problems("Built Spring services.", cited, "x", ["Spring"], report)
+    assert any("tool_not_in_source 'Spring'" in line for line in report.errors)
