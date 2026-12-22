@@ -252,3 +252,19 @@ def test_a_batch_scans_for_expired_jobs_once_however_many_jobs_it_reads(world, m
     first = cvcloud.export_cv_batch(database, CONFIG, repo, limit=10)
     assert len(first["exported"]) == 2
     assert len(scans) <= 2  # opening the database and starting the batch, never per job
+
+
+def test_there_is_no_default_cap_on_cvs(world, monkeypatch):
+    database, ids, repo = world
+    job_id = min(ids.values())
+    with Store(database) as store:
+        row = next(r for r in cvcloud.ranking_rows(store, CONFIG) if r["job_id"] == job_id)
+        brief = cvcloud.job_brief(store, CONFIG, job_id, row)
+        many = [{**row, "job_id": 1000 + n, "title": f"Engineer {n}"} for n in range(25)]
+        monkeypatch.setattr(cvcloud, "ranking_rows", lambda *a, **k: many)
+        monkeypatch.setattr(cvcloud, "job_brief", lambda s, c, j, r: {**brief, "job_id": j})
+        picked, _ = cvcloud.select(store, CONFIG, repo / "cv")
+        capped, _ = cvcloud.select(store, CONFIG, repo / "cv", limit=3)
+    assert len(picked) == 25 and len(capped) == 3
+    source = Path(cvcloud.__file__).with_name("cli.py").read_text(encoding="utf-8")
+    assert 'tailored.add_argument("--limit", type=positive_int, help=' in source  # no default

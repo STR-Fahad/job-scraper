@@ -255,6 +255,13 @@ def export_batch(
             for item in plan["jobs"]
             if item["outdated"] and _exported_text(repo, item["job_id"]) != item["outdated"]
         }
+        # So is an unsaved job whose verdict file was made for an older profile: the import refuses
+        # that file, and the job would wait forever (174 did, 2026-12-23).
+        changed |= {
+            item["job_id"]
+            for item in plan["jobs"]
+            if _verdict_profile(repo, item["job_id"]) not in (None, profile["profile_hash"])
+        }
         picked = (
             explicit
             + [
@@ -338,6 +345,15 @@ def _exported_text(repo, job_id) -> str | None:
         path = Path(repo) / "jobs" / f"{job_id}.job.json"
         return json.loads(path.read_text(encoding="utf-8")).get("fingerprint")
     except (OSError, ValueError):
+        return None
+
+
+def _verdict_profile(repo, job_id) -> str | None:
+    """The profile a pushed verdict was made for (None without a readable verdict file)."""
+    try:
+        path = Path(repo) / "verdicts" / f"{job_id}.json"
+        return json.loads(path.read_text(encoding="utf-8")).get("profile_hash")
+    except (OSError, ValueError, AttributeError):
         return None
 
 

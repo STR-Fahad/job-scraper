@@ -2,6 +2,14 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-23 — No cap on tailored CVs, old-profile verdicts no longer block a job
+
+| Item | Result |
+|---|---|
+| CVs | User decision: no limit of 10. `cv export` queues every waiting job (`--limit N` still caps it by hand) and `ROUTINE_PROMPT` writes the whole queue in one run, stopping only after 3 hours. The rules text is unchanged, so rendered CVs stay current. |
+| Judging | 174 active jobs were never judged under v5: they had been exported before and their `verdicts/N.json` was made for v3/v4, so the import refused it and the export skipped the job. `export_batch` now sends an unsaved job again when its verdict file is for another profile. Jobs with a saved verdict are not affected. |
+| Tests | New: more than 10 CVs in one batch without a limit, an old-profile verdict is sent again once. Full suite, Ruff, `pip check` and `git diff --check` clean. |
+
 ## 2026-12-23 — To review jobs get tailored CVs too
 
 | Item | Result |

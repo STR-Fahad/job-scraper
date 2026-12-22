@@ -139,7 +139,7 @@ def main(argv=None):
     tailored.add_argument(
         "--include-review", action="store_true", help="export: also To review jobs"
     )
-    tailored.add_argument("--limit", type=positive_int, default=10)
+    tailored.add_argument("--limit", type=positive_int, help="export: at most N (default: all)")
     tailored.add_argument("--apply", action="store_true", help="import: render accepted CVs")
     ranking = sub.add_parser("rank", help="Rank current assessments locally; no API requests")
     ranking.add_argument("action", choices=["list", "explain", "queue"])

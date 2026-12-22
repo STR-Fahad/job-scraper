@@ -461,3 +461,23 @@ def test_an_import_scans_for_expired_jobs_once(tmp_path, monkeypatch):
     report = judgecloud.import_verdicts(database, CONFIG, repo, apply=True)
     assert len(report["accepted"]) == 1 and len(report["rejected"]) == 1  # as in the tests above
     assert len(scans) <= 2  # opening the database and the one scan before the verdicts
+
+
+def test_a_verdict_for_an_older_profile_does_not_block_an_unsaved_job(tmp_path):
+    database, ids, repo, judgments = _setup(tmp_path)
+
+    def export():
+        return judgecloud.export_batch(
+            database, CONFIG, repo, count=10, chunks=1, judgments_dir=judgments
+        )["exported"]
+
+    assert sorted(export()) == sorted(ids.values())
+    current = json.loads((repo / "profile.json").read_text(encoding="utf-8"))["profile_hash"]
+    (repo / "verdicts").mkdir(exist_ok=True)
+    old, waiting = (repo / "verdicts" / f"{ids[name]}.json" for name in ("one", "two"))
+    old.write_text(json.dumps({"profile_hash": "older"}), encoding="utf-8")
+    waiting.write_text(json.dumps({"profile_hash": current}), encoding="utf-8")
+
+    assert export() == [ids["one"]] and not old.exists()  # sent back as unjudged
+    assert waiting.exists()  # made for this profile: it only waits for the import
+    assert export() == []  # once, not every night
