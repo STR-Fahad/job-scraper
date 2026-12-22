@@ -204,9 +204,13 @@ def select(
     applied = {j for j, a in statuses_by_job(store.db).items() if a["status"] in SUBMITTED}
     copies = read_links(store.db)
     root = Path(store.path).parent / cvbuild.CV_FOLDER
+    # Eligible jobs first, whatever their rank: To review ones only fill the room left.
     order = explicit or [
         r["job_id"]
-        for r in sorted(rows.values(), key=lambda r: (r.get("rank") or 10**9, r["job_id"]))
+        for r in sorted(
+            rows.values(),
+            key=lambda r: (tab_of(r, picks) == "REVIEW", r.get("rank") or 10**9, r["job_id"]),
+        )
     ]
     picked, skipped = [], {}
     same_posting: dict[tuple, int] = {}
@@ -248,6 +252,7 @@ def select(
             # Picked Good fit but never judged against this profile: a CV would be guesswork.
             skipped[job_id] = "no_current_verdict"
             continue
+        brief["tab"] = tab
         inputs = {"fingerprint": brief["fingerprint"], "profile_hash": brief["profile_hash"]}
         failures, reasons = cvbuild.failed_attempts(root / str(job_id), **inputs)
         if reasons:
@@ -266,6 +271,19 @@ def select(
         else:
             skipped[job_id] = "over_limit"
     return picked, skipped
+
+
+def _is_review(path: Path) -> bool:
+    """An exported job from the To review tab: the writer takes it after every Eligible one."""
+    try:
+        brief = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if "tab" in brief:
+        return brief["tab"] == "REVIEW"
+    return (brief.get("final") or {}).get(
+        "reason_code"
+    ) == REVIEW_CODE  # exported before 2026-12-23
 
 
 IGNORED = ("*.pdf", "*.tex")
@@ -311,10 +329,13 @@ def export_cv_batch(
                 (folder / "out" / old).unlink(missing_ok=True)
     _guard_ignore(Path(repo))
     waiting = sorted(
-        int(p.stem)
-        for p in (folder / "jobs").glob("*.json")
-        if not (folder / "out" / f"{p.stem}.json").exists()
-        and not (folder / "out" / f"{p.stem}.failed.txt").exists()
+        (
+            int(p.stem)
+            for p in (folder / "jobs").glob("*.json")
+            if not (folder / "out" / f"{p.stem}.json").exists()
+            and not (folder / "out" / f"{p.stem}.failed.txt").exists()
+        ),
+        key=lambda job_id: (_is_review(folder / "jobs" / f"{job_id}.json"), job_id),
     )
     _write(folder / "queue.txt", "\n".join(map(str, waiting)))
     return {

@@ -12,7 +12,8 @@ git -C "$repo" pull -q origin main
 echo "=== CV IMPORT $(date +%T)"
 "$py" -m job_scraper cv import --apply
 echo "=== CV EXPORT $(date +%T)"
-"$py" -m job_scraper cv export
+# To review jobs too (user decision 2026-12-23); Eligible ones always come first in the queue.
+"$py" -m job_scraper cv export --include-review
 git -C "$repo" add cv tool .gitignore
 if ! git -C "$repo" diff --cached --quiet; then
   git -C "$repo" commit -q -m "CV batch $(date +%F)"

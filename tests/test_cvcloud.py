@@ -1,6 +1,7 @@
 """CV export and import through an exchange folder (synthetic jobs and profile only)."""
 
 import json
+from pathlib import Path
 
 import pytest
 from test_cvbuild import TEMPLATE
@@ -208,3 +209,30 @@ def test_a_job_without_a_current_verdict_is_skipped_unless_named(world, monkeypa
     assert result["exported"] == [] and set(result["skipped"].values()) == {"no_current_verdict"}
     named = cvcloud.export_cv_batch(database, CONFIG, repo, job_ids=[ids["one"]])
     assert named["exported"] == [ids["one"]]
+
+
+def test_to_review_jobs_are_exported_after_every_eligible_one(world, monkeypatch):
+    database, ids, repo = world
+    low, high = sorted(ids.values())
+    rows = cvcloud.ranking_rows
+
+    def lower_id_in_review(store, config, **kwargs):
+        out = rows(store, config, **kwargs)
+        for r in out:
+            r["title"] = f"Engineer {r['job_id']}"  # not the same posting twice
+            if r["job_id"] == low:
+                r["final"] = {**(r.get("final") or {}), "reason_code": cvcloud.REVIEW_CODE}
+                r["rank"] = 0
+        return out
+
+    monkeypatch.setattr(cvcloud, "ranking_rows", lower_id_in_review)
+    first = cvcloud.export_cv_batch(database, CONFIG, repo, include_review=True, limit=1)
+    assert first["exported"] == [high]  # the Eligible job, although it ranks and counts later
+    both = cvcloud.export_cv_batch(database, CONFIG, repo, include_review=True)
+    assert both["exported"] == [low] and both["queue"] == [high, low]
+    assert (repo / "cv" / "queue.txt").read_text(encoding="utf-8").split() == [str(high), str(low)]
+
+
+def test_the_batch_script_includes_to_review_jobs():
+    script = Path(cvcloud.__file__).parents[1] / "scripts" / "cv_batch.sh"
+    assert "cv export --include-review" in script.read_text(encoding="utf-8")

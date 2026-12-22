@@ -2,6 +2,13 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-23 — To review jobs get tailored CVs too
+
+| Item | Result |
+|---|---|
+| Change | User decision: `scripts/cv_batch.sh` exports with `--include-review`. Eligible jobs are picked first and stand first in `cv/queue.txt`; To review jobs fill the room left (up to 10 new jobs per batch, 10 CVs per writer run). "Not for me", applied, duplicate and senior-titled jobs stay out. Briefs carry `tab`. |
+| Tests | New `test_to_review_jobs_are_exported_after_every_eligible_one`; `pytest -q` and Ruff clean. |
+
 ## 2026-12-23 — CV Writer on Sonnet 5.6, two checker gaps closed, writer turned on
 
 | Item | Result |
