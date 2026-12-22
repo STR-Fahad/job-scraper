@@ -9,6 +9,7 @@
 | Problem | 14 CVs copied note-style signs from the profile ("ResNet50 + LSTM", "≈ 0.88", "~950-line"). The Spotter Labs CV (18277) showed the freight project, which was Spotter's own take-home test. |
 | Change | `cvcheck.odd_sign` rejects ×, ≈, ~, →, "5x" and a loose "+"; C++, FaceForensics++ and counts such as 100+ keep their plus. `cvcheck.own_assessment` rejects a take-home project on a CV for the company that set it. Rules text unchanged, so rendered CVs stay current. |
 | CVs | 15 written CVs corrected in the private exchange repo (18277 now shows the Oil Hourly Brief instead) and all pass the new check. |
+| Commit | `909e800` (tag `cv-check-odd-signs`), deployed to the server the same night. |
 | Tests | 1,524 passed, Ruff, `pip check` and `git diff --check` clean. |
 | Limit | The freight project still appears on other companies' CVs without saying it was a take-home test. |
 
