@@ -76,18 +76,20 @@ integrity, job relevance, ATS terms, the user's own CV style, readability, natur
 - Keep numbers with their qualifier and meaning. `100+` means 100 or more: write `100+` or "at
   least 100", never "more than 100" or "over 100" (those mean above 100) and never a bare 100. Use
   "more than"/"over" only where the source does. `up to 2` stays "up to 2" ("under 2" means fewer).
-  "millions" stays "millions", `≈ 0.88` keeps "approximately". Never move a number to another
+  "millions" stays "millions", `≈ 0.88` becomes "about 0.88". Never move a number to another
   measure (an endpoint count is not a throughput gain), never derive a new percentage or ratio,
   never make a vague figure more precise. Write `5×+` as "at least 5 times faster".
 - Never raise strength, ownership, scope or certainty: assisted is not led, participated is not
   owned, a team project is not solo work (say "team project"), a project is not employment, a
   product's scale is not the candidate's personal impact, listed is not expert.
-- The main job's first bullet is its overview line when the profile has one (the products worked
-  on and their scale, e.g. "Contributing to Torpedo (Seller Center), Jarvis (CRM) ... across 16+
-  customer-facing platforms ...; Torpedo serves listings to millions of users, while Jarvis
-  supports 30K+ sales personnel"). Keep it as the profile states it: the products are the subject
-  of the scale figures, the candidate is contributing to them. It tells the reader where the work
-  happened, so use it on every CV.
+- The main job's first bullet is its overview line, cut to ONE line (under 104 characters): one or
+  two products and their scale, e.g. "Contributing to **Jarvis** (CRM for **30K+ sales personnel**)
+  and **Torpedo** (Seller Center, serving millions of users)." Choose the products nearest to this
+  vacancy. The products are the subject of the scale figures, the candidate contributes to them.
+  The second bullet is the strongest match for this vacancy.
+- No math or note signs in any text: no `×`, `≈`, `~`, `→`, "5x" or " + " between words. Write
+  "times", "about", "and". C++ and counts such as 100+ and 30K+ stay (the checker rejects the rest).
+- A take-home assessment never appears on a CV for the company that set it.
 - Vacancy needs the profile lacks (the job file's `unsupported_technologies`) never appear. Show
   related real work instead, in its own words.
 - Leave out evidence notes: "(Source: ...)", repository names, commit, PR or contributor counts,
@@ -103,13 +105,23 @@ integrity, job relevance, ATS terms, the user's own CV style, readability, natur
   lists. Every posting technology the profile has must appear somewhere (a bullet, a project's
   tech list or a skills row; the checker rejects the CV otherwise). Give space to the work the
   vacancy is about, and none to work it does not ask for (no backend-only bullet on a frontend
-  CV when a frontend line is available).
+  CV when a frontend line is available). A posting term goes in the skills row where it belongs
+  (React in Frontend & Web, LLMs in Generative AI & LLMs, AWS in Cloud, DevOps & Tools), never in
+  an unrelated row to save space. Payments, CRM and E-commerce go in Backend Engineering.
+- Look past the lines every CV uses. The profile also has, for example, the robocall rebuild,
+  refund receipts and emails, lease requests, the booking tax engine, WhatsApp and calendar sync,
+  call transcription and Shopify onboarding: use the ones that fit this vacancy.
+- Leave out filler: password length, a small version upgrade, "used Docker Compose to run the
+  database locally", lines of code, and any bullet that only repeats a tool from the skills rows.
 - Every job in `layout.json` `titles` appears, in that order, under its exact title. Less relevant
-  jobs get fewer bullets (at least one).
+  jobs get fewer bullets (at least one). Pick the older job's line for the vacancy: the 30%
+  page-speed gain for web and frontend work, the Python scraping and what it revealed for data,
+  Python and ML work.
 - Write the main job the way the user's own CV does: its bullets grouped under 2 to 4 functional
-  headings from `layout.json` `headings` (each heading over bullets that show that kind of work),
-  and related profile lines of one job merged into one dense bullet of up to 2 lines (3 on a
-  two-page CV) that cites every line it uses. Do not write one thin bullet per profile line.
+  headings from `layout.json` `headings` (each heading only over bullets that show that kind of work:
+  planning, reviews and mentoring go under Engineering Ownership or Mentoring & Collaboration).
+  A bullet makes one point in 1 line, 2 at most, and cites every line it uses. Merge lines only
+  when they are one piece of work.
 - Projects: 2 to 4 (up to 5 on two pages) that matter most for this vacancy, most relevant first.
   `name` is the project's own name as the profile's line starts it; for a team project add
   " (team project)" to the name once instead of repeating it in bullets.
@@ -155,15 +167,23 @@ Adapted for CV bullets from Humanizer 5.0.0 (MIT, Copyright (c) 2025 Siqi Chen; 
 `CV_WRITING_RULES.md` wins over them.
 
 ## Keep the user's style
-Technical, dense, action-first bullets in past tense (present tense allowed for current work):
+Technical, concise, action-first bullets in past tense (present tense allowed for current work):
 verb, what was built or done, with which tools, and a stated result when the source has one. Name
 tools and systems precisely. Bold 1 to 3 scanning points in every experience bullet and in the
 most important project bullets, as the user's CV does: a metric, a product name, a key tool, a
 core responsibility. Never bold a whole bullet, a verb or every term.
 
+## Lead with the result
+When the source states a result, the bullet starts with it and the tools follow: "Made reports at
+least 5 times faster by modernizing legacy systems with Elasticsearch 8 and Searchkick", "Boosted
+WordPress page-load speed by 30% with custom PHP/MySQL", "Predicted freight rates with LightGBM,
+cutting MAE from $177.9 to $64.9". When it states none, say what was built and what it does, never
+an invented benefit. From a long source list keep the 2 to 4 items this vacancy cares about, not
+all of them.
+
 ## Before you write each bullet
 Find the point the cited lines make for this vacancy. Say that point with the source's facts,
-merging related lines into one dense bullet the way the user's CV does. A profile line that
+in one short bullet. A profile line that
 already works can stay almost unchanged inside it.
 
 ## Cut or fix

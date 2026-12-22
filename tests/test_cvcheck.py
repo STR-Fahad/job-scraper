@@ -587,3 +587,15 @@ def test_a_company_is_not_sent_its_own_assessment():
     assert not cvcheck.own_assessment(text, "Beta Labs")
     assert not cvcheck.own_assessment("Freight Rates | Python for Spotter", "Spotter Labs")
     assert not cvcheck.own_assessment(text, "")
+
+
+def test_the_writer_is_told_the_new_style():
+    from job_scraper import cvrules
+
+    rules = " ".join(cvrules.CV_WRITING_RULES.split())
+    assert "cut to ONE line" in rules and "No math or note signs" in rules
+    assert "take-home assessment never appears" in rules
+    assert "Lead with the result" in cvrules.CV_STYLE
+    # the example overview obeys the checker it is written for
+    example = "Contributing to **Jarvis** (CRM for **30K+ sales personnel**) and **Torpedo**"
+    assert example in rules and cvcheck.odd_sign(example) is None

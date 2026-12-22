@@ -2,6 +2,16 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-23 — New CV writing style, all CVs rewritten
+
+| Item | Detail |
+|---|---|
+| Reason | The user compared five hand-written trial CVs (`work/cv-trial/compare/`, git-ignored) with the old ones and chose the new style. |
+| Change | `cvrules`: a one-line overview, results first, one point per bullet in 1 or 2 lines, less-used profile work named, filler left out, skills and bullets under the right heading, no math signs, no own take-home test. `cvbuild.budget_guide` plans more, shorter bullets. Template, page rule and facts rules unchanged. |
+| Effect | A new `RULES_VERSION`, so every rendered CV is out of date and queued again. |
+| Tests | 1,525 passed, Ruff, `pip check` and `git diff --check` clean. |
+| Limit | The cloud writer (Sonnet 5.6) may not match the trial CVs exactly. |
+
 ## 2026-12-23 — No stray math signs in CVs, and no company gets its own assessment back
 
 | Item | Detail |
