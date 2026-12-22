@@ -2,6 +2,15 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-23 — CV Writer on Sonnet 5.6, two checker gaps closed, writer turned on
+
+| Item | Result |
+|---|---|
+| Model test | The same 10 Eligible jobs (v5 profile, one run each) written by Sonnet 5.5 and Sonnet 5.6 on branches `claude/cv-test-sonnet-5-5` / `-5-6` of the judging repo. Both passed the checker; 8 of 10 (5.5) and 10 of 10 (5.6) built as PDFs. 5.5 wrote pull request counts in 5 CVs and longer bullets (28 against 22 words). User decision: the CV Writer uses `claude-sonnet-5-6`; the judges stay on 5.5. |
+| Checker | `cvcheck`: a heading over an older job counts 2.3 lines on a one-page CV (measured; it was 1.4, so two 5.5 CVs overflowed onto page 2). Counts of pull requests, PRs, teammates and contributors are now an `internal_note` error (the rule existed, the check did not). Rules also say `tech` and skill `items` are lists. |
+| Checked | The two overflowing CVs and every CV with a count are now refused; the other test CVs still pass. `pytest -q` 1504 passed, Ruff clean. |
+| Writer | Unpaused at the user's request (v5 is final): nightly 06:00 PKT. |
+
 ## 2026-12-23 — Dashboard refreshes by itself and uses far less memory
 
 | Item | Result |

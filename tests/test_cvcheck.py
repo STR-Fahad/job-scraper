@@ -480,3 +480,52 @@ def test_a_reworded_readme_remark_is_still_an_internal_note():
     )
     assert any(e.startswith("x:") and "internal_note" in e for e in report.errors)
     assert any(e.startswith("y:") and "internal_note" in e for e in report.errors)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Opened **116 pull requests** (96 merged) on the backend.",
+        "Built refund visibility (12 PRs) with a receipt PDF.",
+        "Reviewed 12 teammates' pull requests on Rails conventions.",
+    ],
+)
+def test_pull_request_and_contributor_counts_are_internal_notes(text):
+    report = cvcheck.Report()
+    cvcheck.form_problems(text, "job", report)
+    assert any("internal_note" in e for e in report.errors)
+
+
+def test_the_same_work_without_the_count_is_fine():
+    report = cvcheck.Report()
+    text = "Reviewed teammates' pull requests; mentored up to 2 junior engineers (4 total)."
+    cvcheck.form_problems(text, "job", report)
+    assert not report.errors
+
+
+def test_a_heading_over_an_older_job_costs_more_on_a_one_page_cv():
+    def lines(pages, *headings):
+        groups = [
+            {
+                "title": title,
+                "groups": [{"heading": h, "bullets": [{"text": "Did.", "sources": []}]}],
+            }
+            for title, h in zip(("Main", "Older"), headings, strict=True)
+        ]
+        made = cvcheck.CVContent.model_construct(
+            pages=pages,
+            experience=[cvcheck.Role.model_construct(**_role(g)) for g in groups],
+            projects=[],
+            skills=[],
+        )
+        return cvcheck.estimate_lines(made)
+
+    def _role(g):
+        group = g["groups"][0]
+        bullets = [cvcheck.Bullet.model_construct(**b) for b in group["bullets"]]
+        made = cvcheck.Group.model_construct(heading=group["heading"], bullets=bullets)
+        return {"title": g["title"], "groups": [made]}
+
+    plain, headed = lines(1, "Work", ""), lines(1, "Work", "Teaching")
+    assert headed - plain == pytest.approx(cvcheck.OLDER_JOB_HEADING_LINES)
+    assert lines(2, "Work", "Teaching") - lines(2, "Work", "") == pytest.approx(1.4)

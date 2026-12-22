@@ -91,7 +91,8 @@ integrity, job relevance, ATS terms, the user's own CV style, readability, natur
 - Vacancy needs the profile lacks (the job file's `unsupported_technologies`) never appear. Show
   related real work instead, in its own words.
 - Leave out evidence notes: "(Source: ...)", repository names, commit, PR or contributor counts,
-  README remarks, ids, hashes. Test counts appear only when the vacancy asks for testing.
+  README remarks, ids, hashes ("Reviewed 12 teammates' pull requests" becomes "Reviewed
+  teammates' pull requests"). Test counts appear only when the vacancy asks for testing.
 - "Built with <AI tool>" (Claude Code, Claude's assistance) is left out, except when the job file's
   `asks_for_ai_coding_tools` is true: then one project bullet may say so as the profile states it
   (the vacancy wants to see how the candidate builds with AI tools).
@@ -136,6 +137,7 @@ integrity, job relevance, ATS terms, the user's own CV style, readability, natur
   "experience": [{"title", "groups": [{"heading", "bullets": [{"text", "sources"}]}]}],
   "projects": [{"name", "tech", "bullets": [...]}], "skills": [{"category", "items"}],
   "reviewed_warnings": []}`. Copy `job_fingerprint` and `profile_hash` from the job file.
+- `tech` and a skills row's `items` are JSON lists of strings, never one comma-separated string.
 - `**bold**` is the only markup. No other Markdown, LaTeX, HTML or explanation.
 - ERROR lines must be fixed; nothing overrides them.
 - REVIEW lines mark claims code cannot settle (a strong verb, a widened scope, a number next to a

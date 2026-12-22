@@ -27,6 +27,7 @@ from . import cvrules
 from .cvcheck import (  # noqa: F401  (re-exported for callers of the old module)
     BULLET_CHARS,
     HEADING_LINES,
+    OLDER_JOB_HEADING_LINES,
     SKILL_CHARS,
     Bullet,
     CVContent,
@@ -101,7 +102,8 @@ def budget_guide() -> dict:
         "lines_per_page_count": BUDGET_LINES,
         "counting": (
             f"Each job adds 2 lines for its title and company rows (fixed). A functional heading "
-            f"adds {HEADING_LINES}, a project heading {HEADING_LINES}. A bullet adds one line per "
+            f"adds {HEADING_LINES} ({OLDER_JOB_HEADING_LINES} over an older job on a one-page CV: leave "
+            f"it out there), a project heading {HEADING_LINES}. A bullet adds one line per "
             f"{BULLET_CHARS} characters, rounded up (bold text counts 10% wider). A skills row adds "
             f"one line per {SKILL_CHARS} characters of 'Category: item, item'. Header and "
             "education are fixed and not counted."

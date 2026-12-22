@@ -367,6 +367,9 @@ SHALLOW_ING = re.compile(
 )
 INTERNAL_NOTES = re.compile(
     r"\(?\bsources?:|github repo|private repo|\bcommits?\b|pull requests? #|\bPRs? #|"
+    # counts of pull requests or contributors ("116 pull requests", "12 PRs", "12 teammates' ...")
+    r"\b\d[\d,]*\+?\s+(?:\w+\s+)?(?:pull requests?|PRs)\b|"
+    r"\b\d+\+?\s+(?:teammates|contributors)\b|"
     r"collaborator|\bREADME\b|AGENTS\.md|CLAUDE\.md|\bP-[0-9a-f]{12}\b|profile hash|fingerprint|"
     # a README remark reworded ("The project documents a shared workflow ...", seen 2026-12-17)
     r"\b(?:project|repo|repository|codebase) (?:documents|describes)\b|"
@@ -505,6 +508,9 @@ def form_problems(text: str, where: str, report: Report, *, ai_note_ok: bool = F
 BULLET_CHARS = 104  # characters per bullet line at the template's \small size
 BOLD_WIDTH = 1.1  # bold text is wider
 HEADING_LINES = 1.4
+# A heading over an older job's first bullet opens a new block: 24.4 pt in real renders, at 10.75 pt a line.
+# Two of them pushed "34-line" CVs onto a second page (model test, 2026-12-23).
+OLDER_JOB_HEADING_LINES = 2.3
 SKILL_CHARS = 112
 
 
@@ -516,10 +522,13 @@ def _width(text: str) -> float:
 def estimate_lines(content: CVContent) -> float:
     """Rough rendered height of the variable part, in bullet lines (header and education excluded)."""
     lines = 0.0
-    for role in content.experience:
+    for position, role in enumerate(content.experience):
         lines += 2  # title and company rows from the template
-        for group in role.groups:
-            lines += HEADING_LINES if group.heading else 0
+        for index, group in enumerate(role.groups):
+            # Two pages have room to spare at their budget; one page does not.
+            older = content.pages == 1 and position > 0 and index == 0
+            cost = OLDER_JOB_HEADING_LINES if older else HEADING_LINES
+            lines += cost if group.heading else 0
             lines += sum(math.ceil(_width(b.text) / BULLET_CHARS) for b in group.bullets)
     for project in content.projects:
         lines += HEADING_LINES + sum(
