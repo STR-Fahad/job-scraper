@@ -207,9 +207,18 @@ def _classify_job(store, job_id, fingerprint, records) -> str:
 def inspect_results(store, *, status=None, category=None, job_id=None, include_history=False):
     ensure_schema(store)
     # Reuse the existing lifecycle/visibility policy. Never revive closed/unlisted jobs.
-    visible = {r["id"]: r for r in store.list_jobs(include_history, job_id=job_id)}
-    output = []
+    visible = {r["id"]: r for r in store.list_jobs(include_history, job_id=job_id, brief=True)}
+    return list(iter_results(store, visible, status=status, category=category, job_id=job_id))
+
+
+def iter_results(store, visible, *, status=None, category=None, job_id=None, fingerprints=None):
+    """The `inspect_results` entries one at a time, for the jobs in `visible` (id -> listed job).
+
+    `fingerprints`, when given, is filled with every job's current fingerprint on the way, so a
+    caller that needs both reads the source records once."""
     for identity, fingerprint, _ in snapshots(store, job_id):
+        if fingerprints is not None:
+            fingerprints[identity] = fingerprint
         if identity not in visible or (job_id is not None and job_id != identity):
             continue
         row = store.db.execute(
@@ -222,18 +231,15 @@ def inspect_results(store, *, status=None, category=None, job_id=None, include_h
             continue
         if category and (stale or category not in result["categories"]):
             continue
-        output.append(
-            {
-                "job_id": identity,
-                "title": visible[identity]["title"],
-                "company": visible[identity]["company"],
-                "lifecycle": visible[identity]["status"],
-                "source_url": visible[identity]["source_url"],
-                "status": effective,
-                "stale": stale,
-                "processed_at": row["processed_at"] if row else None,
-                "rules_version": row["rules_version"] if row else None,
-                "classification": None if stale else result,
-            }
-        )
-    return output
+        yield {
+            "job_id": identity,
+            "title": visible[identity]["title"],
+            "company": visible[identity]["company"],
+            "lifecycle": visible[identity]["status"],
+            "source_url": visible[identity]["source_url"],
+            "status": effective,
+            "stale": stale,
+            "processed_at": row["processed_at"] if row else None,
+            "rules_version": row["rules_version"] if row else None,
+            "classification": None if stale else result,
+        }

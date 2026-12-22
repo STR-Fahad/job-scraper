@@ -581,9 +581,12 @@ def serve(
         ready(server, app)
     if on_start:
         on_start(app)
+    stop = threading.Event()
+    threading.Thread(target=app.cache.keep_fresh, args=(stop,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("Stopped.")
     finally:
+        stop.set()
         server.server_close()

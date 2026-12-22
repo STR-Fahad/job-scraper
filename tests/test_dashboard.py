@@ -4,6 +4,9 @@ import io
 import json
 import re
 import socket
+import sqlite3
+import threading
+import time
 from urllib.parse import urlencode
 
 import pytest
@@ -865,3 +868,51 @@ def test_cv_download_status_and_the_copy_kept_on_applied(env):
     listing = call(app, "GET", "/applications")[2]
     assert f"/jobs/{assessed}/cv/applied" in listing  # the kept copy, linked from My Applications
     assert call(app, "GET", "/jobs/999999/cv")[0] == 404
+
+
+def test_the_snapshot_reads_the_source_records_once(env, monkeypatch):
+    from job_scraper import processing, reviews
+
+    app, path, _ = env
+    passes = []
+    real = processing.snapshots
+
+    def counted(store, job_id=None):
+        passes.append(job_id)
+        return real(store, job_id)
+
+    monkeypatch.setattr(processing, "snapshots", counted)
+    monkeypatch.setattr(reviews, "snapshots", counted)
+    snap = data.build_snapshot(path, app.matching)
+    assert snap.rows and passes == [None]  # hashing every record is the slow part
+
+
+def test_brief_job_lists_leave_the_text_out_but_show_an_empty_one(env):
+    with Store(env[1]) as store:
+        full, brief = store.list_jobs(True), store.list_jobs(True, brief=True)
+    assert [j["id"] for j in full] == [j["id"] for j in brief]
+    for a, b in zip(full, brief, strict=True):
+        assert bool((a["description"] or "").strip()) == bool(b["description"])
+        assert len(b["description"] or "") <= 1
+        assert {k: v for k, v in a.items() if k != "description"} == {
+            k: v for k, v in b.items() if k != "description"
+        }
+
+
+def test_the_snapshot_refreshes_by_itself_once_the_data_has_settled(env):
+    app, path, _ = env
+    app.cache.warm()
+    before = app.cache._snapshot
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE job_sources SET last_seen='2099-01-01T00:00:00+00:00'")
+    db.close()
+    stop = threading.Event()
+    worker = threading.Thread(target=app.cache.keep_fresh, args=(stop, 0.05), daemon=True)
+    worker.start()
+    deadline = time.time() + 20
+    while app.cache._snapshot is before and time.time() < deadline:
+        time.sleep(0.05)
+    stop.set()
+    worker.join(5)
+    app.cache.wait()
+    assert app.cache._snapshot is not before  # nobody opened a page

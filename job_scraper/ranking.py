@@ -232,18 +232,35 @@ def _assess(rows, approved, fingerprint, rules, model):
     return current, summaries
 
 
-def build(store, config, *, include_history=False, model=None, job_id=None) -> list[dict]:
-    """One entry per relevant job in the ranking population, current or not."""
+def build(
+    store, config, *, include_history=False, model=None, job_id=None, screened=None, prints=None
+) -> list[dict]:
+    """One entry per relevant job in the ranking population, current or not.
+
+    `screened` (id -> `inspect_results` entry) and `prints` (id -> source fingerprint) may be
+    passed by a caller that has already read them: each reads the whole database."""
     with store.snapshot():  # other programs may be saving while this reads
-        return _build(store, config, include_history=include_history, model=model, job_id=job_id)
+        return _build(
+            store,
+            config,
+            include_history=include_history,
+            model=model,
+            job_id=job_id,
+            screened=screened,
+            prints=prints,
+        )
 
 
-def _build(store, config, *, include_history, model, job_id) -> list[dict]:
-    queue = candidates(store, include_history=include_history, job_id=job_id)
+def _build(store, config, *, include_history, model, job_id, screened, prints) -> list[dict]:
+    listed = store.list_jobs(include_history, brief=True)
+    if screened is None:
+        screened = {r["job_id"]: r for r in inspect_results(store, include_history=include_history)}
+    queue = candidates(
+        store, include_history=include_history, job_id=job_id, screened=screened, jobs=listed
+    )
     approved = latest_profile(store, approved_only=True)
     rules = _rule_hash(config)
-    screening = {r["job_id"]: r for r in inspect_results(store, include_history=include_history)}
-    jobs = {r["id"]: r for r in store.list_jobs(include_history)}
+    jobs = {r["id"]: r for r in listed}
     sources: dict[int, list[dict]] = {}
     for r in store.db.execute("SELECT job_id,source,board FROM job_sources ORDER BY rowid"):
         sources.setdefault(r[0], []).append({"source": r[1], "board": r[2]})
@@ -254,7 +271,7 @@ def _build(store, config, *, include_history, model, job_id) -> list[dict]:
         # Session judgments are additive rows kept apart from older, retired Gemini assessments.
         target = judged if r["model"].startswith(judge.MODEL_PREFIX) else stored
         target.setdefault(r["job_id"], []).append(r)
-    manual = reviews.latest(store, reviews.fingerprints(store))
+    manual = reviews.latest(store, reviews.fingerprints(store) if prints is None else prints)
     override_map = overrides.latest(store)
     output = []
     for item in queue:
@@ -290,7 +307,7 @@ def _build(store, config, *, include_history, model, job_id) -> list[dict]:
             "application_url": job["application_url"],
             "lifecycle": job["status"],
             "recommended": not item["historical"],
-            "module2": _module2(screening.get(identity)),
+            "module2": _module2(screened.get(identity)),
             "manual_review": manual.get(identity),
             "restricted": (manual.get(identity) or {}).get("effective_status")
             == "confirmed_restricted",

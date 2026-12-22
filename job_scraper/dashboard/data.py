@@ -6,6 +6,8 @@ what Modules 1-3 stored, through their own functions, and caches the two expensi
 requests only read SQLite (read-only connections); the single writer path is `actions`.
 """
 
+import ctypes
+import gc
 import json
 import sqlite3
 import threading
@@ -128,6 +130,51 @@ def _assessment_view(entry) -> dict:
     return view
 
 
+def _facts(job, entry) -> dict:
+    """What a dashboard row needs from one job's Module 2 result."""
+    classification = entry.get("classification") or {}
+    return {
+        "eligibility": entry.get("status", "UNVERIFIED"),
+        "classification_stale": entry.get("stale", True),
+        "dimensions": {
+            name: part["status"]
+            for name, part in classification.get("merged_decisions", {}).items()
+        },
+        "relevant": matching._relevant(job, classification),
+        "experience": _experience_text(classification or None),
+        # Module 2 kept it because the posting offers visa sponsorship or relocation help.
+        "relocation": "relocation_offered" in json.dumps(classification),
+    }
+
+
+NOT_SCREENED = {
+    "eligibility": "UNVERIFIED",
+    "classification_stale": True,
+    "dimensions": {},
+    "relevant": False,
+    "experience": "unknown",
+    "relocation": False,
+}
+
+
+def _screening(store, jobs) -> tuple[dict, dict, dict]:
+    """One pass over all screening results: (entries the ranking can use, row facts, prints).
+
+    The full results of tens of thousands of Ineligible jobs would fill gigabytes, and the ranking
+    never looks at them (`matching.candidates`), so only their row facts are kept."""
+    picked = matching.picked_jobs(store.db)
+    visible = {job["id"]: job for job in jobs}
+    screened, facts, prints = {}, {}, {}
+    processing.ensure_schema(store)
+    for entry in processing.iter_results(store, visible, fingerprints=prints):
+        identity = entry["job_id"]
+        facts[identity] = _facts(visible[identity], entry)
+        if entry["status"] == "INELIGIBLE" and identity not in picked:
+            entry = {**entry, "classification": None}
+        screened[identity] = entry
+    return screened, facts, prints
+
+
 def build_snapshot(path, config) -> Snapshot:
     probe = connect_readonly(path)
     try:
@@ -136,9 +183,10 @@ def build_snapshot(path, config) -> Snapshot:
         probe.close()
     with Store(path) as store, store.snapshot():
         links = duplicates.read_links(store.db)
-        jobs = store.list_jobs(True)
-        screened = {r["job_id"]: r for r in processing.inspect_results(store, include_history=True)}
-        population = ranking.build(store, config)
+        jobs = store.list_jobs(True, brief=True)
+        screened, facts, prints = _screening(store, jobs)
+        population = ranking.build(store, config, screened=screened, prints=prints)
+        del screened, prints
         sources: dict[int, list[str]] = {}
         for r in store.db.execute("SELECT job_id,source FROM job_sources ORDER BY rowid"):
             if r[1] not in sources.setdefault(r[0], []):
@@ -154,11 +202,7 @@ def build_snapshot(path, config) -> Snapshot:
     rows = []
     for job in jobs:
         identity = job["id"]
-        screening = screened.get(identity, {})
-        classification = screening.get("classification")
-        relevant = bool(
-            (job.get("description") or "").strip() and matching._relevant(job, classification or {})
-        )
+        fact = facts.get(identity, NOT_SCREENED)
         entry = pop_by_id.get(identity)
         stamp = timing.get(identity)
         row = {
@@ -175,16 +219,8 @@ def build_snapshot(path, config) -> Snapshot:
             "updated_at": job["updated_at"],
             "first_seen": stamp["first_seen"] if stamp else job["first_seen"],
             "last_seen": stamp["last_seen"] if stamp else job["last_seen"],
-            "eligibility": screening.get("status", "UNVERIFIED"),
-            "classification_stale": screening.get("stale", True),
-            "dimensions": {
-                name: part["status"]
-                for name, part in (classification or {}).get("merged_decisions", {}).items()
-            },
-            "relevant": relevant,
-            "experience": _experience_text(classification),
-            # Module 2 kept it because the posting offers visa sponsorship or relocation help.
-            "relocation": "relocation_offered" in json.dumps(classification or {}),
+            **fact,
+            "relevant": bool((job.get("description") or "").strip() and fact["relevant"]),
             **_assessment_view(entry),
         }
         rows.append(row)
@@ -253,6 +289,15 @@ def _counts(rows, population) -> dict:
     }
 
 
+def _give_back_memory() -> None:
+    """Return the memory a rebuild used to the system (Linux keeps it reserved otherwise)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):  # not glibc, for example Windows
+        pass
+
+
 class Cache:
     """Holds the latest Snapshot; rebuilds it in the background when stored data changes."""
 
@@ -276,6 +321,7 @@ class Cache:
                 return
             with self._lock:
                 self._snapshot, self.error = snap, None
+            _give_back_memory()
             return
 
     def wait(self, timeout=120) -> None:
@@ -302,6 +348,23 @@ class Cache:
             self._worker.start()
             busy = True
         return self._snapshot, changed and busy
+
+    def keep_fresh(self, stop: threading.Event, interval=60) -> None:
+        """Rebuild after stored data changed and then stayed the same for one `interval`, so the
+        page is up to date before anyone opens it and a long import causes one rebuild, not many."""
+        last = None
+        while not stop.wait(interval):
+            try:
+                db = connect_readonly(self.path)
+                try:
+                    mark = signature(db)
+                finally:
+                    db.close()
+                if self._snapshot and mark == last and mark != self._snapshot.signature:
+                    self.current()
+                last = mark
+            except (OSError, sqlite3.Error) as exc:  # busy: the next round tries again
+                self.error = f"Database busy: {exc}"
 
 
 # --- Job Explorer ---------------------------------------------------------------------

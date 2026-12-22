@@ -516,14 +516,21 @@ def picked_jobs(db) -> set[int]:
     return {row[0] for row in db.execute(query)}
 
 
-def candidates(store, *, include_history=False, job_id=None) -> list[dict]:
-    screened = {
-        row["job_id"]: row
-        for row in inspect_results(store, include_history=include_history, job_id=job_id)
-    }
+def candidates(
+    store, *, include_history=False, job_id=None, screened=None, jobs=None
+) -> list[dict]:
+    """The jobs worth judging. `screened` (id -> `inspect_results` entry) and `jobs` (a brief
+    `list_jobs`) may be passed by a caller that has already read them."""
+    if screened is None:
+        screened = {
+            row["job_id"]: row
+            for row in inspect_results(store, include_history=include_history, job_id=job_id)
+        }
+    if jobs is None:
+        jobs = store.list_jobs(include_history, job_id=job_id, brief=True)
     picked = picked_jobs(store.db)
     output = []
-    for job in store.list_jobs(include_history, job_id=job_id):
+    for job in jobs:
         if job.get("is_listed") != 1:
             continue
         if job_id is not None and job["id"] != job_id:

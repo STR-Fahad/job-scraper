@@ -2,6 +2,14 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-23 — Dashboard refreshes by itself and uses far less memory
+
+| Item | Result |
+|---|---|
+| Problem | The page data was rebuilt only when someone opened a page, so the first view after an import was old (Unverified and Ineligible showed 0 after the v5 profile change). A rebuild loaded every job's full text and every screening result several times: about 100 s and up to 4 GB on the VPS. |
+| Change | `Cache.keep_fresh`: a background check every 60 s rebuilds once stored data changed and then stayed the same for a minute. `build_snapshot` reads the source records once instead of four times (`processing.iter_results`, `ranking.build(screened=, prints=)`), job lists leave the text out (`list_jobs(brief=True)`), Ineligible results are reduced to their row facts at once, and freed memory is returned to Linux. |
+| Checked | Old and new code on the laptop database copy: identical rows (46,106), ranking population (6,693), counts and copies; peak memory 2,458 MB -> 686 MB, 115 s -> 88 s. Three new tests; Ruff clean. |
+
 ## 2026-12-22 — Verdict import about 10x faster
 
 | Item | Result |

@@ -447,9 +447,24 @@ class Store:
                 self._refresh_job(row[0])
             return cursor.rowcount
 
-    def list_jobs(self, include_history=False, job_id=None):
+    def list_jobs(self, include_history=False, job_id=None, brief=False):
+        """`brief` leaves the description out: only its first visible character is returned, so a
+        caller can still tell an empty one. The full texts of all jobs take gigabytes."""
         self.expire_jobs()
         table = "job_details" if include_history else "discovery_jobs"
+        if brief:
+            blank = "' '||char(9,10,11,12,13,160)"
+            names = [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]
+            columns = ",".join(
+                f"substr(ltrim(description,{blank}),1,1) AS description"
+                if name == "description"
+                else f'"{name}"'
+                for name in names
+            )
+            query = f"SELECT {columns} FROM {table}"
+            if job_id is not None:
+                return [dict(r) for r in self.db.execute(query + " WHERE id=?", (job_id,))]
+            return [dict(r) for r in self.db.execute(query + " ORDER BY id")]
         if job_id is not None:
             rows = self.db.execute(f"SELECT * FROM {table} WHERE id=?", (job_id,))
         else:
