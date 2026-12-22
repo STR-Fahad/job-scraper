@@ -389,6 +389,10 @@ RESIDUE = re.compile(
 )
 # `$` is allowed only before a figure ($64.9); anywhere else it would start LaTeX maths.
 MARKUP = re.compile(r"`|__|\\|<[a-z/]|\[[^\]]*\]\(|^#|\$(?!\d)|(?<!\*)\*(?!\*)", re.M)
+# Signs that read as notes instead of a CV: ×, ≈, ~, →, "5x", a loose " + ". Real names (C++,
+# FaceForensics++) and counts written like "100+" keep their plus (user decision 2026-12-23).
+KEPT_PLUS = re.compile(r"[A-Za-z]\w*\+\+(?!\+)|\d[\d.,]*[KMB]?\+(?!\+)")
+ODD_SIGN = re.compile(r"[+×✕✖∗≈~±→⇒≥≤=]|\b\d+(?:\.\d+)?x\b")
 PROFICIENCY = re.compile(
     r"\b(expert|advanced|proficient|mastery|master|specialist|fluent|senior|guru|ninja)\b", re.I
 )
@@ -486,6 +490,12 @@ def is_phone(text: str) -> bool:
     return any(sum(c.isdigit() for c in m.group()) >= 10 for m in PHONE.finditer(text))
 
 
+def odd_sign(text: str) -> str | None:
+    """The first math or note sign that does not belong in a CV line, if any."""
+    found = ODD_SIGN.search(KEPT_PLUS.sub("", text.replace("**", "")))
+    return found.group() if found else None
+
+
 def form_problems(text: str, where: str, report: Report, *, ai_note_ok: bool = False) -> None:
     """Problems of form any CV string can have."""
     if text.count("**") % 2:
@@ -497,6 +507,10 @@ def form_problems(text: str, where: str, report: Report, *, ai_note_ok: bool = F
         report.warnings[f"{where}:heavy_bold"] = "more than half the bullet is bold"
     if MARKUP.search(text.replace("**", "")):
         report.errors.append(f"{where}: unsupported_markup")
+    if sign := odd_sign(text):
+        report.errors.append(
+            f"{where}: out_of_place_sign '{sign}': write it in words ('and', 'about', 'times')"
+        )
     if INTERNAL_NOTES.search(text):
         report.errors.append(f"{where}: internal_note '{INTERNAL_NOTES.search(text).group()}'")
     if not ai_note_ok and AI_TOOL_NOTE.search(text):
@@ -583,6 +597,32 @@ TWO_PAGE_MINIMUM = 60
 TEAM_SUFFIX = re.compile(r"\s*\(team project\)$", re.I)  # allowed after a team project's name
 
 
+TAKE_HOME = re.compile(r"\b(?:take-home|assessment)\b", re.I)
+COMPANY_FILLER = {
+    "labs",
+    "group",
+    "technologies",
+    "technology",
+    "limited",
+    "gmbh",
+    "systems",
+    "engineering",
+    "software",
+    "solutions",
+    "services",
+    "company",
+    "health",
+}
+
+
+def own_assessment(project_text: str, company: str) -> bool:
+    """The project was a take-home test set by the company this CV goes to."""
+    if not TAKE_HOME.search(project_text):
+        return False
+    words = [w for w in re.findall(r"[a-z0-9]{4,}", _fold(company)) if w not in COMPANY_FILLER]
+    return any(re.search(rf"\b{re.escape(w)}\b", _fold(project_text)) for w in words)
+
+
 def heading_width(project: Project) -> float:
     return len(project.name) * 1.1 + 3 + len(", ".join(project.tech))
 
@@ -666,6 +706,11 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
             continue
         text = data["projects"][next(iter(indexes))]["text"]
         source = _fold(_without_notes(text))
+        if own_assessment(text, (brief or {}).get("company") or ""):
+            report.errors.append(
+                f"{project.name}: own_assessment: this company set this project as its test; "
+                "use another project"
+            )
         heading = _project_heading(text)
         own_name = TEAM_SUFFIX.sub("", plain(project.name))
         if not re.match(rf"{re.escape(own_name)}(?![\w])", heading):

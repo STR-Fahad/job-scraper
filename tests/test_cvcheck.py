@@ -548,3 +548,42 @@ def test_spring_the_season_is_not_the_framework():
     report = cvcheck.Report()
     cvcheck.claim_problems("Built Spring services.", cited, "x", ["Spring"], report)
     assert any("tool_not_in_source 'Spring'" in line for line in report.errors)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Built a ResNet50 + LSTM extractor.",
+        "Reached ROC-AUC ≈ 0.88.",
+        "Owned a ~950-line helper.",
+        "Made reports 5× faster.",
+        "Made reports 5x faster.",
+        "Made reports 5+ + times faster.",
+    ],
+)
+def test_out_of_place_signs_are_errors(text):
+    assert cvcheck.odd_sign(text)
+    assert "out_of_place_sign" in errors(with_text(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Built games in C++ and C/C++.",
+        "**100+ REST API** endpoints",
+        "30K+ staff, 1,000+ calls",
+        "FaceForensics++ frames",
+        "x86 assembly",
+        "CI/CD (Go)",
+    ],
+)
+def test_real_names_and_counts_keep_their_plus(text):
+    assert cvcheck.odd_sign(text) is None
+
+
+def test_a_company_is_not_sent_its_own_assessment():
+    text = "Freight Rates - take-home assessment for Spotter (Dec 2026) | Python"
+    assert cvcheck.own_assessment(text, "Spotter Labs")
+    assert not cvcheck.own_assessment(text, "Beta Labs")
+    assert not cvcheck.own_assessment("Freight Rates | Python for Spotter", "Spotter Labs")
+    assert not cvcheck.own_assessment(text, "")

@@ -2,6 +2,16 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-23 — No stray math signs in CVs, and no company gets its own assessment back
+
+| Item | Detail |
+|---|---|
+| Problem | 14 CVs copied note-style signs from the profile ("ResNet50 + LSTM", "≈ 0.88", "~950-line"). The Spotter Labs CV (18277) showed the freight project, which was Spotter's own take-home test. |
+| Change | `cvcheck.odd_sign` rejects ×, ≈, ~, →, "5x" and a loose "+"; C++, FaceForensics++ and counts such as 100+ keep their plus. `cvcheck.own_assessment` rejects a take-home project on a CV for the company that set it. Rules text unchanged, so rendered CVs stay current. |
+| CVs | 15 written CVs corrected in the private exchange repo (18277 now shows the Oil Hourly Brief instead) and all pass the new check. |
+| Tests | 1,524 passed, Ruff, `pip check` and `git diff --check` clean. |
+| Limit | The freight project still appears on other companies' CVs without saying it was a take-home test. |
+
 ## 2026-12-23 — The CV checker tells Spring the season from Spring the framework
 
 | Item | Result |
