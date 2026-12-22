@@ -236,3 +236,19 @@ def test_to_review_jobs_are_exported_after_every_eligible_one(world, monkeypatch
 def test_the_batch_script_includes_to_review_jobs():
     script = Path(cvcloud.__file__).parents[1] / "scripts" / "cv_batch.sh"
     assert "cv export --include-review" in script.read_text(encoding="utf-8")
+
+
+def test_a_batch_scans_for_expired_jobs_once_however_many_jobs_it_reads(world, monkeypatch):
+    database, _, repo = world
+    scans = []
+    real = Store.expire_jobs
+
+    def counting(self, *args, **kwargs):
+        if not getattr(self, "_expiry_paused", False):
+            scans.append(1)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Store, "expire_jobs", counting)
+    first = cvcloud.export_cv_batch(database, CONFIG, repo, limit=10)
+    assert len(first["exported"]) == 2
+    assert len(scans) <= 2  # opening the database and starting the batch, never per job

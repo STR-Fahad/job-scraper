@@ -7,7 +7,8 @@
 | Item | Result |
 |---|---|
 | Change | User decision: `scripts/cv_batch.sh` exports with `--include-review`. Eligible jobs are picked first and stand first in `cv/queue.txt`; To review jobs fill the room left (up to 10 new jobs per batch, 10 CVs per writer run). "Not for me", applied, duplicate and senior-titled jobs stay out. Briefs carry `tab`. |
-| Tests | New `test_to_review_jobs_are_exported_after_every_eligible_one`; `pytest -q` and Ruff clean. |
+| Speed | With about 70 more jobs to look at, the first export on the server took 9 minutes: the 2-second expiry scan ran several times per job. `export_cv_batch` and `import_cvs` now use `Store.expiry_checked()` (one scan per batch). |
+| Tests | New: To review jobs come after every Eligible one, the script passes the option, one expiry scan per batch (fails without the fix). 1507 passed (run in 4 parts), Ruff, `pip check` and `git diff --check` clean. |
 
 ## 2026-12-23 — CV Writer on Sonnet 5.6, two checker gaps closed, writer turned on
 

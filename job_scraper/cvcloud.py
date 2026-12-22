@@ -196,8 +196,9 @@ def select(
 
     Eligible jobs are taken in rank order, including any job you marked "Good fit" on the
     dashboard (that moves it to Eligible from To review or any other tab). Jobs still in To review
-    only when named in `job_ids` (or with `include_review`). Never: other tabs, applied jobs, folded duplicates, jobs with a current CV
-    and jobs already exported and waiting for the writer."""
+    only when named in `job_ids` or with `include_review`, after every Eligible job.
+    Never: other tabs, applied jobs, folded duplicates, jobs with a current CV and jobs already
+    exported and waiting for the writer."""
     explicit = [int(j) for j in job_ids]
     rows = {r["job_id"]: r for r in ranking_rows(store, config)}
     picks = fit_picks(store.db)
@@ -281,9 +282,8 @@ def _is_review(path: Path) -> bool:
         return False
     if "tab" in brief:
         return brief["tab"] == "REVIEW"
-    return (brief.get("final") or {}).get(
-        "reason_code"
-    ) == REVIEW_CODE  # exported before 2026-12-23
+    final = brief.get("final") or {}  # exported before 2026-12-23: no "tab" yet
+    return final.get("reason_code") == REVIEW_CODE
 
 
 IGNORED = ("*.pdf", "*.tex")
@@ -303,7 +303,8 @@ def export_cv_batch(
 ) -> dict:
     """Write the chosen jobs and the shared CV files into `<repo>/cv/`. Commits nothing."""
     folder = Path(repo) / CV_DIR
-    with Store(database) as store:
+    # The expiry scan (2 s on the server) once per batch, not several times per job.
+    with Store(database) as store, store.expiry_checked():
         template = cvbuild.read_template(Path(store.path).parent / cvbuild.TEMPLATE_FILE)
         constraints = cvbuild.layout(template)
         profile = judge.profile_data(store)
@@ -370,7 +371,7 @@ def import_cvs(database, config, repo, *, apply=False) -> dict:
         int(p.name.split(".")[0]): p.read_text(encoding="utf-8").strip()[:300]
         for p in sorted((folder / "out").glob("*.failed.txt"))
     }
-    with Store(database) as store:
+    with Store(database) as store, store.expiry_checked():
         root = Path(store.path).parent
         template = cvbuild.read_template(root / cvbuild.TEMPLATE_FILE)
         profile = judge.profile_data(store)
