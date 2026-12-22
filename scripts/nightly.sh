@@ -40,7 +40,11 @@ export_jobs() {
     echo "JUDGING EXPORT: nothing new for the judges"
   else
     git -C "$repo" commit -q -m "Nightly export $(date +%F)"
-    git -C "$repo" push -q origin HEAD:main && echo "JUDGING EXPORT: pushed"
+    for try in 1 2 3 4 5; do  # someone else may have pushed during the export
+      git -C "$repo" pull -q --rebase --autostash origin main && git -C "$repo" push -q origin HEAD:main &&
+        echo "JUDGING EXPORT: pushed" && break
+      sleep 3
+    done
   fi
 }
 

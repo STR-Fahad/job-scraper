@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 py=.venv/bin/python  # the server (Linux)
 [ -x "$py" ] || py=.venv/Scripts/python.exe  # the Windows laptop
 repo=work/judging-repo
-git -C "$repo" pull -q origin main
+git -C "$repo" pull -q --rebase --autostash origin main
 echo "=== CV IMPORT $(date +%T)"
 "$py" -m job_scraper cv import --apply
 echo "=== CV EXPORT $(date +%T)"
@@ -17,7 +17,14 @@ echo "=== CV EXPORT $(date +%T)"
 git -C "$repo" add cv tool .gitignore
 if ! git -C "$repo" diff --cached --quiet; then
   git -C "$repo" commit -q -m "CV batch $(date +%F)"
-  git -C "$repo" push -q origin main
+fi
+# The judges push while the export runs, so catch up first and try again when one was faster.
+if [ -n "$(git -C "$repo" log --oneline origin/main..HEAD)" ]; then
+  for try in 1 2 3 4 5; do
+    git -C "$repo" pull -q --rebase --autostash origin main && git -C "$repo" push -q origin HEAD:main && break
+    if [ "$try" = 5 ]; then echo "CV BATCH: push failed"; exit 1; fi
+    sleep 3
+  done
 fi
 waiting=$(wc -w < "$repo/cv/queue.txt")
 if [ "$waiting" -gt 0 ]; then

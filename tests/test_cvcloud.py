@@ -268,3 +268,11 @@ def test_there_is_no_default_cap_on_cvs(world, monkeypatch):
     assert len(picked) == 25 and len(capped) == 3
     source = Path(cvcloud.__file__).with_name("cli.py").read_text(encoding="utf-8")
     assert 'tailored.add_argument("--limit", type=positive_int, help=' in source  # no default
+
+
+def test_both_scripts_catch_up_before_they_push():
+    scripts = Path(cvcloud.__file__).parents[1] / "scripts"
+    for name in ("cv_batch.sh", "nightly.sh"):
+        text = (scripts / name).read_text(encoding="utf-8")
+        pushes = [line for line in text.splitlines() if " push -q" in line]
+        assert pushes and all("pull -q --rebase" in line for line in pushes)

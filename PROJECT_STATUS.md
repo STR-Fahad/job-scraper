@@ -8,6 +8,7 @@
 |---|---|
 | CVs | User decision: no limit of 10. `cv export` queues every waiting job (`--limit N` still caps it by hand) and `ROUTINE_PROMPT` writes the whole queue in one run, stopping only after 3 hours. The rules text is unchanged, so rendered CVs stay current. |
 | Judging | 174 active jobs were never judged under v5: they had been exported before and their `verdicts/N.json` was made for v3/v4, so the import refused it and the export skipped the job. `export_batch` now sends an unsaved job again when its verdict file is for another profile. Jobs with a saved verdict are not affected. |
+| Push | The CV batch and the nightly export pull with rebase and retry before pushing: a judge pushed during the 2-minute export of 2026-12-23 and the CV queue push was refused. |
 | Tests | New: more than 10 CVs in one batch without a limit, an old-profile verdict is sent again once. Full suite, Ruff, `pip check` and `git diff --check` clean. |
 
 ## 2026-12-23 — To review jobs get tailored CVs too
