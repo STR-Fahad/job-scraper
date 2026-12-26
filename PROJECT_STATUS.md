@@ -8,11 +8,13 @@
 |---|---|
 | Decision | The user's original CV is kept whole in every tailored CV: content may be added and reordered, never removed. Chosen after three trial CVs (`work/cv-addonly/`, git-ignored). |
 | Change | New written format `cv-v2` (additions and an order only); `cvcheck.assemble` restores every original line; `cvbuild` prints the original LaTeX, always two pages; rules rewritten; room of 8 added lines a page, at most 6 new bullets and 10 new skills. Editing `main.tex` now makes CVs out of date. |
-| Commit | Tag `cv-add-only`. |
+| Commit | `a2bc36a` (2026-12-27), tag `cv-add-only`. On the server since the same day: dashboard restarted, 95 CV tests pass there. |
 | Tests | 1,530 passed (run in parts), Ruff, `pip check` and `git diff --check` clean. Three real jobs (41262, 45543, 34046) written by hand rendered on two pages with every original line found in the PDF. All 92 exported jobs can meet the posting-technology rule within the limits. |
 | Effect | New `RULES_VERSION` and layout: every rendered CV becomes out of date and is queued again once this runs on the server. The routine prompt is unchanged. |
 | Privacy | `cv/layout.json` now also holds the original experience, project and skill lines (no contact details, no education). Authorized by the user on 2026-12-27 and added to AGENTS.md rule 5. |
-| Limit | Not tried with the cloud writer (Sonnet 5.6). The original still says Elasticsearch 7.x while the approved profile says 8. |
+| Rewrite | All 89 waiting jobs (29 Eligible, 60 To review) rewritten the same day by the cloud CV Writer (Sonnet 5.6): 89 written, 0 failed; on the server all 89 are `ready`, two pages, current rules and layout. The 51 distinct added lines were compared with the profile evidence they cite and none added a fact. |
+| Judges | At the user's request judges A to E moved from `claude-sonnet-5-5` to `claude-sonnet-5-6`; schedules, prompts and on/off state unchanged. No judging run on 5.6 has been checked yet. |
+| Limit | The writer reuses the same bullets across similar jobs. Roles far from the profile (7607 chip verification, 39222 MuleSoft, 40762 hardware modeling) have only loosely related additions. The original still says Elasticsearch 7.x while the approved profile says 8. |
 
 ## 2026-12-27 — Himalayas is collected every night
 
