@@ -1,9 +1,15 @@
-"""Check a written tailored CV (`cv-v1`) against the approved profile, with no LaTeX and no template.
+"""Check a tailored CV's additions (`cv-v2`) against the approved profile, with no LaTeX.
+
+The user's own CV stays whole: the writer sends only what to add and what to put first, and
+`assemble` puts every original bullet, project and skill it did not mention back in its place. So
+nothing can be left out. The original lines are the user's own and are not checked; every added
+line is.
 
 The same function runs in the cloud writer (`python -m job_scraper.cvcheck --repo . N`, on the
 files `cvcloud` exports) and on this computer before anything is rendered. It needs only the
-sanitized profile, the job's brief and `layout.json` (titles, headings, skill categories and the
-line budget read from the user's `main.tex`; no contact details).
+sanitized profile, the job's brief and `layout.json` (titles, headings, the original bullets,
+projects and skills with their ids, and the room left, read from the user's `main.tex`; no contact
+details).
 
 What code can settle is an ERROR: wrong ids or evidence boundaries, numbers, qualifiers, units and
 magnitudes absent from the cited lines, tool names absent from them, invented outcomes, headings and
@@ -27,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .candidate import EMAIL, PHONE, URL
 from .evidence import ALIAS_TO_SKILL, SKILL_ALIASES, build_segments, technology_mentions
 
-SCHEMA = "cv-v1"
+SCHEMA = "cv-v2"
 
 
 class CVError(ValueError):
@@ -48,19 +54,25 @@ class Bullet(_Strict):
 
 
 class Group(_Strict):
+    """Bullets of the main job under one heading: an original's id (kept as it is) or a new one."""
+
     heading: str = Field(default="", max_length=60)
-    bullets: list[Bullet] = Field(min_length=1, max_length=8)
+    bullets: list[Bullet | str] = Field(min_length=1, max_length=8)
 
 
-class Role(_Strict):
-    title: str  # the job title exactly as the template writes it
-    groups: list[Group] = Field(min_length=1, max_length=5)
+class KeptProject(_Strict):
+    """An original project, optionally with new bullets after its own."""
+
+    keep: str
+    add: list[Bullet] = Field(default_factory=list, max_length=2)
 
 
 class Project(_Strict):
+    """A project from the profile that the original CV does not show."""
+
     name: str = Field(min_length=1, max_length=90)
     tech: list[str] = Field(min_length=1, max_length=9)
-    bullets: list[Bullet] = Field(min_length=1, max_length=4)
+    bullets: list[Bullet] = Field(min_length=1, max_length=3)
 
 
 class Skills(_Strict):
@@ -76,14 +88,14 @@ class ReviewedWarning(_Strict):
 
 
 class CVContent(_Strict):
-    schema_version: str = Field(alias="schema", pattern=r"^cv-v1$")
+    schema_version: str = Field(alias="schema", pattern=r"^cv-v2$")
     job_id: int
     job_fingerprint: str
     profile_hash: str
-    pages: int = Field(default=1, ge=1, le=2)  # the writer's call for this job
-    experience: list[Role] = Field(min_length=1)
-    projects: list[Project] = Field(min_length=1, max_length=6)
-    skills: list[Skills] = Field(min_length=1, max_length=10)
+    # Best match first. Whatever these lists leave out follows in the original order.
+    experience: list[Group] = Field(default_factory=list, max_length=7)
+    projects: list[KeptProject | Project] = Field(default_factory=list, max_length=10)
+    skills: list[Skills] = Field(default_factory=list, max_length=10)
     # REVIEW lines the writer kept, each with the cited words that support it (optional, additive).
     reviewed_warnings: list[ReviewedWarning] = Field(default_factory=list, max_length=40)
 
@@ -93,7 +105,7 @@ class Report:
     errors: list[str] = field(default_factory=list)
     warnings: dict[str, str] = field(default_factory=dict)  # id -> message
     cited: dict[str, str] = field(default_factory=dict)  # warning id -> the text it was checked on
-    estimated_lines: float = 0.0
+    added_lines: dict[str, float] = field(default_factory=dict)  # page -> lines
     confirmed: dict[str, dict] = field(default_factory=dict)  # writer-confirmed, with evidence
 
     def open_warnings(self) -> dict[str, str]:
@@ -120,6 +132,49 @@ def read_content(path: Path) -> CVContent:
         return CVContent.model_validate(json.loads(Path(path).read_text(encoding="utf-8")))
     except (OSError, ValueError, ValidationError) as error:
         raise CVError([f"unreadable_cv_file: {error}"]) from None
+
+
+# --- the whole CV: the original plus the additions -------------------------------------------
+
+
+@dataclass
+class Assembled:
+    """The CV to print. A bullet is an original's id or a new `Bullet`."""
+
+    groups: list[tuple[str, list]]
+    projects: list[tuple[dict | None, Project | None, list[Bullet]]]  # original, new, added
+    skills: list[tuple[str, list[str]]]
+
+
+def assemble(content: CVContent, original: dict) -> Assembled:
+    """The writer's order and additions, completed with every original line it did not mention."""
+    listed = {b for g in content.experience for b in g.bullets if isinstance(b, str)}
+    groups = [(g.heading, list(g.bullets)) for g in content.experience]
+    by_heading = {_fold(heading): bullets for heading, bullets in groups}
+    for group in original["groups"]:
+        rest = [b["id"] for b in group["bullets"] if b["id"] not in listed]
+        if not rest:
+            continue
+        if _fold(group["heading"]) in by_heading:
+            by_heading[_fold(group["heading"])].extend(rest)
+        else:
+            groups.append((group["heading"], rest))
+    own = {p["id"]: p for p in original["projects"]}
+    projects: list = []
+    for item in content.projects:
+        if isinstance(item, Project):
+            projects.append((None, item, []))
+        elif item.keep in own:
+            projects.append((own.pop(item.keep), None, list(item.add)))
+    projects += [(p, None, []) for p in own.values()]
+    rows = {_fold(row["category"]): row for row in original["skills"]}
+    skills = []
+    for row in content.skills:
+        kept = rows.pop(_fold(row.category), {"items": []})["items"]
+        names = {_fold(i) for i in row.items}
+        skills.append((row.category, [*row.items, *(i for i in kept if _fold(i) not in names)]))
+    skills += [(row["category"], list(row["items"])) for row in rows.values()]
+    return Assembled(groups, projects, skills)
 
 
 # --- text helpers --------------------------------------------------------------------------
@@ -525,13 +580,14 @@ def form_problems(text: str, where: str, report: Report, *, ai_note_ok: bool = F
 
 # --- layout budget -------------------------------------------------------------------------
 
+# The original CV fills two pages, so only the room won by tighter spacing is left. Page 1 holds the
+# education and the main job, page 2 the older jobs, projects and skills. Lines are bullet lines.
 BULLET_CHARS = 104  # characters per bullet line at the template's \small size
 BOLD_WIDTH = 1.1  # bold text is wider
-HEADING_LINES = 1.4
-# A heading over an older job's first bullet opens a new block: 24.4 pt in real renders, at 10.75 pt a line.
-# Two of them pushed "34-line" CVs onto a second page (model test, 2026-12-23).
-OLDER_JOB_HEADING_LINES = 2.3
+HEADING_LINES = 1.5
 SKILL_CHARS = 112
+MAX_NEW_BULLETS = 6
+MAX_NEW_SKILLS = 10
 
 
 def _width(text: str) -> float:
@@ -539,24 +595,30 @@ def _width(text: str) -> float:
     return len(plain(text)) + (BOLD_WIDTH - 1) * bold
 
 
-def estimate_lines(content: CVContent) -> float:
-    """Rough rendered height of the variable part, in bullet lines (header and education excluded)."""
-    lines = 0.0
-    for position, role in enumerate(content.experience):
-        lines += 2  # title and company rows from the template
-        for index, group in enumerate(role.groups):
-            # Two pages have room to spare at their budget; one page does not.
-            older = content.pages == 1 and position > 0 and index == 0
-            cost = OLDER_JOB_HEADING_LINES if older else HEADING_LINES
-            lines += cost if group.heading else 0
-            lines += sum(math.ceil(_width(b.text) / BULLET_CHARS) for b in group.bullets)
-    for project in content.projects:
-        lines += HEADING_LINES + sum(
-            math.ceil(_width(b.text) / BULLET_CHARS) for b in project.bullets
-        )
-    for group in content.skills:
-        lines += math.ceil((len(group.category) + 2 + len(", ".join(group.items))) / SKILL_CHARS)
-    return lines
+def _bullet_lines(bullets) -> int:
+    return sum(math.ceil(_width(b.text) / BULLET_CHARS) for b in bullets if isinstance(b, Bullet))
+
+
+def _skill_lines(category: str, items: list[str]) -> int:
+    return math.ceil((len(category) + 2 + len(", ".join(items))) / SKILL_CHARS)
+
+
+def added_lines(content: CVContent, original: dict) -> dict[str, float]:
+    """Lines the additions put on each page, beyond the original CV."""
+    whole = assemble(content, original)
+    own_headings = {_fold(g["heading"]) for g in original["groups"]}
+    first = sum(
+        _bullet_lines(bullets) + (HEADING_LINES if _fold(heading) not in own_headings else 0)
+        for heading, bullets in whole.groups
+    )
+    second = sum(
+        _bullet_lines(added) + (HEADING_LINES + _bullet_lines(new.bullets) if new else 0)
+        for _, new, added in whole.projects
+    )
+    second += sum(_skill_lines(*row) for row in whole.skills) - sum(
+        _skill_lines(row["category"], row["items"]) for row in original["skills"]
+    )
+    return {"1": round(first, 1), "2": round(second, 1)}
 
 
 # --- the check -----------------------------------------------------------------------------
@@ -577,6 +639,22 @@ def _entries(by_id, bullet: Bullet, group: str, where: str, report: Report) -> s
     return found
 
 
+ALREADY_SAID = 0.8  # share of a new bullet's words that one original bullet already has
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in _stems(_words(text)) if len(w) > 3}
+
+
+def _unversioned(skill: str) -> str:
+    """'Elasticsearch 7.x' and 'Elasticsearch 8' are the same skill."""
+    return re.sub(r"\s+v?\d[\w.]*$", "", _fold(skill))
+
+
+def _same_project(name: str, profile_text: str) -> bool:
+    return _fold(_project_heading(profile_text)).startswith(_fold(name))
+
+
 def _project_heading(text: str) -> str:
     return text.split(" | ")[0] if " | " in text else text.split("\n")[0]
 
@@ -591,9 +669,6 @@ def _without_notes(text: str) -> str:
 PROJECT_HEADING_WIDTH = 116
 
 
-# A two-page CV must fill most of page 2 (page 1 holds about 40 counted lines: a 43-line render
-# on 2026-12-17 left page 2 with only the skills rows).
-TWO_PAGE_MINIMUM = 60
 TEAM_SUFFIX = re.compile(r"\s*\(team project\)$", re.I)  # allowed after a team project's name
 
 
@@ -643,6 +718,10 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
     terms = tool_terms(data, (brief or {}).get("posting_technologies", ()))
     skills = {_fold(s) for s in [*data.get("skills", []), *data.get("technologies", [])]}
     headings = {_fold(h) for h in layout["headings"]}
+    original = layout["original"]
+    own_lines = [b["text"] for g in original["groups"] for b in g["bullets"]]
+    own_lines += [text for p in original["projects"] for text in p["bullets"]]
+    own_words = [_content_words(text) for text in own_lines]
     seen: dict[str, str] = {}
 
     def cited_text(bullet, group, indexes) -> str:
@@ -658,6 +737,13 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
         for key in report.warnings:
             if key.startswith(where + ":"):
                 report.cited.setdefault(key, cited)
+        mine = _content_words(b.text)
+        for text, words in zip(own_lines, own_words, strict=True):
+            if mine and len(mine & words) / len(mine) >= ALREADY_SAID:
+                report.errors.append(
+                    f"{where}: already_on_the_cv '{text[:60]}...': add work the original leaves out"
+                )
+                break
         key = " ".join(_words(b.text))
         if key in seen:
             report.errors.append(f"{where}: duplicate_of {seen[key]}")
@@ -668,33 +754,68 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
                 break
         seen[key] = where
 
-    titles = list(layout["titles"])
-    roles_seen = []
-    for role in content.experience:
-        if role.title not in titles:
-            report.errors.append(f"unknown_job_title '{role.title}'")
-            continue
-        if role.title in roles_seen:
-            report.errors.append(f"job_listed_twice '{role.title}'")
-        roles_seen.append(role.title)
-        for group_number, group in enumerate(role.groups, 1):
-            if group.heading:
-                if _fold(group.heading) not in headings:
+    title = layout["titles"][0]  # additions go to the main job; the older jobs print as they are
+    home = {b["id"]: _fold(g["heading"]) for g in original["groups"] for b in g["bullets"]}
+    own_headings = set(home.values())
+    kept: set[str] = set()
+    used_headings: set[str] = set()
+    for group in content.experience:
+        heading = _fold(group.heading)
+        name = group.heading or "no heading"
+        if heading not in headings | own_headings:
+            report.errors.append(f"heading_not_allowed '{group.heading}'")
+        if heading in used_headings:
+            report.errors.append(f"heading_used_twice '{group.heading}'")
+        used_headings.add(heading)
+        number = 0
+        for item in group.bullets:
+            if isinstance(item, str):
+                if item not in home:
+                    report.errors.append(f"{name}: unknown_original_bullet '{item[:60]}'")
+                elif item in kept:
+                    report.errors.append(f"{name}: original_bullet_used_twice {item}")
+                elif home[item] != heading and heading in own_headings:
                     report.errors.append(
-                        f"{role.title} {group_number}: heading_not_allowed '{group.heading}'"
+                        f"{name}: moved_under_another_original_heading {item}: keep it under its "
+                        "own heading, or under a heading the original does not use"
                     )
-                form_problems(group.heading, f"{role.title} {group_number} heading", report)
-            for number, item in enumerate(group.bullets, 1):
-                where = f"{role.title} {group_number}.{number}"
-                indexes = _entries(by_id, item, "experience", where, report)
-                if any(not data["experience"][i]["text"].startswith(role.title) for i in indexes):
-                    report.errors.append(f"{where}: cites_a_different_job")
-                bullet(item, where, cited_text(item, "experience", indexes))
-    for title in titles:
-        if title not in roles_seen:
-            report.errors.append(f"job_left_out '{title}': every job stays on the CV")
+                kept.add(item)
+                continue
+            number += 1
+            where = f"{name} +{number}"
+            indexes = _entries(by_id, item, "experience", where, report)
+            if any(not data["experience"][i]["text"].startswith(title) for i in indexes):
+                report.errors.append(f"{where}: cites_a_different_job")
+            bullet(item, where, cited_text(item, "experience", indexes))
+    whole = assemble(content, original)
+    printed = {_fold(heading) for heading, _ in whole.groups}
+    report.errors += [
+        f"original_heading_emptied '{g['heading']}': leave at least one of its bullets there"
+        for g in original["groups"]
+        if _fold(g["heading"]) not in printed
+    ]
 
+    own_projects = {p["id"]: p for p in original["projects"]}
+    kept_projects: set[str] = set()
     for project in content.projects:
+        if isinstance(project, Project):
+            continue
+        if project.keep not in own_projects:
+            report.errors.append(f"unknown_original_project '{project.keep[:60]}'")
+            continue
+        if project.keep in kept_projects:
+            report.errors.append(f"original_project_used_twice {project.keep}")
+        kept_projects.add(project.keep)
+        name = own_projects[project.keep]["name"]
+        for number, item in enumerate(project.add, 1):
+            where = f"{name} +{number}"
+            found = _entries(by_id, item, "projects", where, report)
+            if any(not _same_project(name, data["projects"][i]["text"]) for i in found):
+                report.errors.append(f"{where}: cites_a_different_project")
+            bullet(item, where, cited_text(item, "projects", found))
+
+    new_projects = [p for p in content.projects if isinstance(p, Project)]
+    for project in new_projects:
         indexes: set[int] = set()
         for number, item in enumerate(project.bullets, 1):
             where = f"{project.name} {number}"
@@ -715,6 +836,10 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
         own_name = TEAM_SUFFIX.sub("", plain(project.name))
         if not re.match(rf"{re.escape(own_name)}(?![\w])", heading):
             report.errors.append(f"{project.name}: project_name_not_in_profile")
+        if any(_same_project(p["name"], text) for p in own_projects.values()):
+            report.errors.append(f"{project.name}: project_already_on_the_cv: use its `keep` id")
+        if sum(_fold(p.name) == _fold(project.name) for p in new_projects) > 1:
+            report.errors.append(f"{project.name}: project_listed_twice")
         form_problems(project.name, f"{project.name} name", report)
         width = heading_width(project)
         if width > PROJECT_HEADING_WIDTH:
@@ -736,11 +861,25 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
             report.cited[f"{project.name}:team_project"] = text
 
     categories = {_fold(c) for c in layout["skill_categories"]}
+    own_rows = {_fold(r["category"]): {_fold(i) for i in r["items"]} for r in original["skills"]}
+    own_items = [i for r in original["skills"] for i in r["items"]]
+    on_cv = {_unversioned(part) for i in own_items for part in (i, *i.split("/"))}
     listed: dict[str, str] = {}
+    used_categories: set[str] = set()
+    new_skills = 0
     for group in content.skills:
-        if _fold(group.category) not in categories or PROFICIENCY.search(group.category):
+        category = _fold(group.category)
+        if category not in categories or PROFICIENCY.search(group.category):
             report.errors.append(f"skill_category_not_allowed '{group.category}'")
+        if category in used_categories:
+            report.errors.append(f"skill_category_used_twice '{group.category}'")
+        used_categories.add(category)
         for item in group.items:
+            if _fold(item) in own_rows.get(category, set()):
+                continue  # an original item, only moved forward in its row
+            new_skills += 1
+            if _unversioned(item) in on_cv:
+                report.errors.append(f"skill_already_on_the_cv '{item}'")
             if _fold(item) not in skills:
                 report.errors.append(f"skill_not_in_profile '{item}'")
             if PROFICIENCY.search(item):
@@ -750,33 +889,49 @@ def check(content: CVContent, profile: dict, layout: dict, brief: dict | None = 
             listed[_fold(item)] = group.category
 
     if brief is not None:
-        report.errors += posting_terms_left_out(content, data, brief)
+        report.errors += posting_terms_left_out(content, data, brief, original)
 
     report.confirm(content.reviewed_warnings)
-    report.estimated_lines = round(estimate_lines(content), 1)
-    budget = layout["budget_lines"][str(content.pages)]
-    if report.estimated_lines > budget:
-        report.errors.append(
-            f"too_long_for_{content.pages}_page: about {report.estimated_lines:.0f} lines, "
-            f"budget {budget}; shorten or drop the least relevant content"
-        )
-    if content.pages == 2 and report.estimated_lines < TWO_PAGE_MINIMUM:
-        report.errors.append(
-            f"too_short_for_2_pages: about {report.estimated_lines:.0f} lines, at least "
-            f"{TWO_PAGE_MINIMUM} needed or page 2 is nearly empty; add relevant work or use 1 page"
-        )
+    new_bullets = sum(isinstance(b, Bullet) for g in content.experience for b in g.bullets)
+    new_bullets += sum(
+        len(p.bullets if isinstance(p, Project) else p.add) for p in content.projects
+    )
+    if new_bullets > MAX_NEW_BULLETS:
+        report.errors.append(f"too_many_new_bullets: {new_bullets}, at most {MAX_NEW_BULLETS}")
+    if new_skills > MAX_NEW_SKILLS:
+        report.errors.append(f"too_many_new_skills: {new_skills}, at most {MAX_NEW_SKILLS}")
+    report.added_lines = added_lines(content, original)
+    for page, room in layout["room_lines"].items():
+        if report.added_lines[page] > room:
+            report.errors.append(
+                f"too_long_on_page_{page}: about {report.added_lines[page]:g} added lines, room for "
+                f"{room}; shorten or drop the least relevant addition"
+            )
     return report
 
 
-def cv_text(content: CVContent) -> str:
-    bullets = [b.text for r in content.experience for g in r.groups for b in g.bullets]
-    bullets += [b.text for p in content.projects for b in p.bullets]
-    names = [f"{p.name}: {', '.join(p.tech)}" for p in content.projects]
-    rows = [", ".join(g.items) for g in content.skills]
-    return "\n".join([*bullets, *names, *rows])
+def cv_text(content: CVContent, original: dict) -> str:
+    """All the text of the finished CV's variable part: the original lines and the additions."""
+    whole = assemble(content, original)
+    own = {b["id"]: b["text"] for g in original["groups"] for b in g["bullets"]}
+    lines = [
+        own.get(b, "") if isinstance(b, str) else b.text
+        for _, bullets in whole.groups
+        for b in bullets
+    ]
+    for kept, new, added in whole.projects:
+        if kept:
+            lines += [f"{kept['name']}: {kept['tech']}", *kept["bullets"]]
+        if new:
+            lines += [f"{new.name}: {', '.join(new.tech)}", *(b.text for b in new.bullets)]
+        lines += [b.text for b in added]
+    lines += [", ".join(items) for _, items in whole.skills]
+    return "\n".join(lines)
 
 
-def posting_terms_left_out(content: CVContent, data: dict, brief: dict) -> list[str]:
+def posting_terms_left_out(
+    content: CVContent, data: dict, brief: dict, original: dict
+) -> list[str]:
     """A tool the posting names and the profile has must appear somewhere: a bullet, a project's
     tech list or a skills row. Short fragments (js) and the posting's unsupported tools are out."""
     known = " ".join(
@@ -787,17 +942,19 @@ def posting_terms_left_out(content: CVContent, data: dict, brief: dict) -> list[
             *(e["text"] for e in data.get("projects", [])),
         ]
     )
-    written = cv_text(content)
+    written = cv_text(content, original)
     unsupported = set(brief.get("unsupported_technologies", []))
     missing = []
     for term in brief.get("posting_technologies", []):
         if len(term) < 3 or term in unsupported or not _term_in(term, known):
             continue
-        if not _term_in(term, written) and not any(_term_in(m, term) for m in missing):
+        if _term_in(term, written) or _term_in(_unversioned(term), written):
+            continue
+        if not any(_term_in(m, term) for m in missing):
             missing.append(term)
     return [
         f"posting_term_left_out '{term}': the posting asks for it and the profile has it; add it "
-        "to a bullet, a project's tech list or a skills row"
+        "to a bullet, a new project's tech list or a skills row"
         for term in missing
     ]
 
@@ -826,7 +983,9 @@ def check_files(folder: Path, job_id: int) -> tuple[Report | None, list[str]]:
     lines = [f"{job_id}: ERROR {reason}" for reason in report.errors]
     lines += [f"{job_id}: REVIEW {key}: {why}" for key, why in report.open_warnings().items()]
     if not lines:
-        lines = [f"{job_id}: OK (about {report.estimated_lines:.0f} lines)"]
+        lines = [
+            f"{job_id}: OK (added lines: page 1 {report.added_lines['1']:g}, page 2 {report.added_lines['2']:g})"
+        ]
     return report, lines
 
 

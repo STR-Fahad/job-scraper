@@ -63,7 +63,7 @@ def view(root: Path, job_id: int, *, fingerprint: str, profile_hash: str) -> dic
                 ("the writing rules changed", "rules_version", cvrules.RULES_VERSION),
             )
             if status.get(key) != now
-        ]
+        ] or ["your own CV (main.tex) changed"]
         return {**result, "state": "stale", "label": LABELS["stale"], "why": why}
     state = status["state"]
     return {

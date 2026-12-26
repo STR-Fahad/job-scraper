@@ -25,9 +25,7 @@ def world(tmp_path):
     database = tmp_path / "data" / "jobs.sqlite3"
     database.parent.mkdir()
     (database.parent / "main.tex").write_text(
-        TEMPLATE.replace("{Data Intern}{Lahore}\n{Beta}{2023}\n", "").replace(
-            "\\resumeSubheading\n\\resumeSubHeadingListEnd", "\\resumeSubHeadingListEnd"
-        ),
+        TEMPLATE,
         encoding="utf-8",
     )
     with Store(database) as store:
@@ -56,23 +54,18 @@ def _cv(folder, job_id):
     segment = next(s for s in segments if s["field"].startswith("experience[0]"))
     project = next(s for s in segments if s["field"].startswith("projects[0]"))
     return {
-        "schema": "cv-v1",
+        "schema": "cv-v2",
         "job_id": job_id,
         "job_fingerprint": brief["fingerprint"],
         "profile_hash": brief["profile_hash"],
-        "experience": [
-            {
-                "title": "Software Engineer",
-                "groups": [{"bullets": [
-                    {"text": "Built **Python REST APIs** with PostgreSQL in production.",
-                     "sources": [segment["id"]]}
-                ]}],
-            }
-        ],
+        "experience": [{"heading": "Product Engineering", "bullets": [
+            {"text": "Built **Python REST APIs** with PostgreSQL in production.",
+             "sources": [segment["id"]]}
+        ]}],
         "projects": [{"name": "Kube Demo", "tech": ["Python"], "bullets": [
             {"text": "Built a Kubernetes demo cluster.", "sources": [project["id"]]}
         ]}],
-        "skills": [{"category": "Programming Languages", "items": ["Python"]}],
+        "skills": [{"category": "Programming Languages", "items": ["Python", "PostgreSQL"]}],
     }  # fmt: skip
 
 
@@ -84,7 +77,7 @@ def test_export_writes_rules_layout_profile_and_briefs_from_the_verdict(world):
     for name, text in cvrules.FILES.items():
         assert (folder / name).read_text(encoding="utf-8") == text
     layout = json.loads((folder / "layout.json").read_text(encoding="utf-8"))
-    assert layout["titles"] == ["Software Engineer"]
+    assert layout["titles"] == ["Software Engineer", "Data Intern"]
     assert "example.com" not in json.dumps(layout) + (folder / "profile.json").read_text("utf-8")
     assert (repo / "tool" / "job_scraper" / "cvcheck.py").exists()
     brief = json.loads((folder / "jobs" / f"{ids['two']}.json").read_text(encoding="utf-8"))
@@ -97,6 +90,11 @@ def test_export_writes_rules_layout_profile_and_briefs_from_the_verdict(world):
     ]
     again = cvcloud.export_cv_batch(database, CONFIG, repo)
     assert again["exported"] == [] and set(again["skipped"].values()) == {"awaiting_writer"}
+    # The user edits the CV itself: jobs still waiting for the writer get its new lines.
+    main = database.parent / "main.tex"
+    main.write_text(TEMPLATE.replace("{: Python, SQL}", "{: Python, SQL, Bash}"), encoding="utf-8")
+    edited = cvcloud.export_cv_batch(database, CONFIG, repo)
+    assert sorted(edited["exported"]) == sorted(ids.values())
 
 
 def test_named_jobs_limits_applied_and_not_eligible(world, monkeypatch):
@@ -124,7 +122,7 @@ def test_import_checks_here_then_renders_and_skips_current_cvs(world, monkeypatc
     (folder / "out").mkdir()
     (folder / "out" / f"{good}.json").write_text(json.dumps(_cv(folder, good)), encoding="utf-8")
     lying = _cv(folder, bad)
-    lying["experience"][0]["groups"][0]["bullets"][0]["text"] = "Led 40 engineers on Kafka."
+    lying["experience"][0]["bullets"][0]["text"] = "Led 40 engineers on Kafka."
     (folder / "out" / f"{bad}.json").write_text(json.dumps(lying), encoding="utf-8")
     assert cvcheck.main(["--repo", str(repo), str(good)]) == 0
 
@@ -132,7 +130,7 @@ def test_import_checks_here_then_renders_and_skips_current_cvs(world, monkeypatc
     assert dry["rendered"] == {good: "would render"} and bad in dry["rejected"]
     assert not (database.parent / "cvs" / str(good)).exists()
 
-    monkeypatch.setattr(cvbuild, "missing_text", lambda pdf, content: [])
+    monkeypatch.setattr(cvbuild, "missing_text", lambda pdf, content, template: [])
     monkeypatch.setattr(
         cvbuild, "compile_pdf", lambda source, target: target.write_bytes(b"%PDF") and 1
     )
@@ -187,12 +185,11 @@ def test_a_job_marked_good_fit_is_exported_even_from_to_review(world, monkeypatc
     assert picked["exported"] == [ids["one"]]
 
 
-def test_brief_carries_match_strength_and_ai_tool_flag_and_no_spelling(world):
+def test_brief_carries_counts_and_ai_tool_flag(world):
     database, ids, repo = world
     cvcloud.export_cv_batch(database, CONFIG, repo)
     brief = json.loads((repo / "cv" / "jobs" / f"{ids['one']}.json").read_text(encoding="utf-8"))
-    assert "spelling" not in brief
-    assert isinstance(brief["strong_match"], bool) and brief["requirement_counts"]
+    assert brief["requirement_counts"]
     assert brief["asks_for_ai_coding_tools"] is False
     assert cvcloud.AI_CODING_TOOLS.search("You use Claude Code or Cursor daily")
 

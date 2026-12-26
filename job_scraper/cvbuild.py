@@ -1,9 +1,10 @@
 """Tailored CV: read the user's LaTeX layout, typeset checked content and keep track of the result.
 
-Content is written by a Claude session (`cv-v1` JSON, see `cvrules`) and checked by `cvcheck`,
-which needs no LaTeX. This module stays on the user's computer: the layout, header, education and
-job headings come from the ignored `data/main.tex`, which holds contact details. `layout()` gives
-the sanitized part of it (titles, headings, skill categories, line budget) for the cloud check.
+The user's own CV (the ignored `data/main.tex`, which holds contact details) is printed whole: its
+bullets, projects and skills are copied from that file as LaTeX, never retyped. A Claude session
+writes only additions and an order (`cv-v2` JSON, see `cvrules`), checked by `cvcheck`, which needs
+no LaTeX. `layout()` gives the sanitized part of main.tex (titles, headings, the original lines with
+ids, skills, the room left; no header or education) for the writer and the cloud check.
 
 Each job's folder `data/cvs/<id>/` holds at most one PDF at its top level, and `status.json` says
 whether it is current. A failed render never leaves an older PDF looking current: the older file
@@ -18,6 +19,7 @@ import shutil
 import subprocess
 import tempfile
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -27,15 +29,16 @@ from . import cvrules
 from .cvcheck import (  # noqa: F401  (re-exported for callers of the old module)
     BULLET_CHARS,
     HEADING_LINES,
-    OLDER_JOB_HEADING_LINES,
+    MAX_NEW_BULLETS,
+    MAX_NEW_SKILLS,
     SKILL_CHARS,
     Bullet,
     CVContent,
     CVError,
     Group,
     Project,
-    Role,
     Skills,
+    assemble,
     check,
     plain,
     read_content,
@@ -47,10 +50,13 @@ TEMPLATE_FILE = "main.tex"  # next to the database, ignored: it holds contact de
 CV_FOLDER = "cvs"
 STATUS_FILE = "status.json"
 CURRENT_STATES = {"ready", "writer_confirmed", "needs_review"}
-# Estimated bullet lines (see cvcheck.estimate_lines) that fit after the fixed header and education.
-# Calibrated on three rendered samples on 2026-12-16: estimates of 35.6 fitted one page and 36.6
-# did not (the skills block moves to the next page whole). The real page count is still checked.
-BUDGET_LINES = {"1": 36, "2": 84}
+PAGES = 2  # as the user's own CV
+# Bullet lines the additions may take (cvcheck.added_lines) on page 1 (main job) and page 2 (the rest).
+# Measured on 2026-12-27: 8 and 8.5 together still fit, 8.5 and 9.5 only sometimes.
+ROOM_LINES = {"1": 8, "2": 8}
+# Space between bullets, loosest first: the first one that fits two pages is used. Page 2 starts at
+# the older jobs; only when that cannot fit does the main job run on to page 2.
+SPACING = (("1.5pt", True), ("0.8pt", True), ("0pt", True), ("0pt", False))
 MAX_RENDER_FAILURES = 2  # failed renders of the same inputs before export stops offering the job
 LATEX_TIMEOUT = 300
 
@@ -63,10 +69,104 @@ class Template(BaseModel):
     roles: list[tuple[str, tuple[str, str, str, str]]]
     headings: list[str]  # the functional headings under a job, e.g. "Backend & Systems Engineering"
     skill_categories: list[str]
+    original: dict  # the user's own lines as plain text with ids (cvcheck.assemble)
+    raw: dict[str, str]  # id -> the exact LaTeX of that bullet or project
+    older_jobs: str  # every job after the first, exactly as main.tex has it
 
 
 def _plain(latex: str) -> str:
     return latex.replace("\\&", "&").replace("\\%", "%").replace("\\_", "_").strip()
+
+
+def _argument(text: str, start: int) -> str:
+    """The brace group that opens at `start`, without its braces."""
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] in "{}" and text[index - 1] != "\\":
+            depth += 1 if text[index] == "{" else -1
+            if not depth:
+                return text[start + 1 : index]
+    raise CVError(["template_has_unbalanced_braces"])
+
+
+def _text(latex: str) -> str:
+    """An original line as plain text, keeping bold as **bold**."""
+    text = re.sub(r"\\textbf\{([^{}]*)\}", r"**\1**", latex)
+    for command, sign in ((r"\times", "×"), (r"\approx", "≈"), (r"\geq", "≥")):
+        text = text.replace(command, sign)
+    text = re.sub(r"\\[()]|(?<!\\)\$", "", text)
+    text = re.sub(r"\\(?:emph|textit|small)\b\s*", "", text)
+    return " ".join(re.sub(r"\\([&%$#_{}])", r"\1", re.sub(r"(?<!\\)[{}]", "", text)).split())
+
+
+def _bullets(block: str) -> list[str]:
+    """The LaTeX inside every \\resumeItem of a block."""
+    return [_argument(block, m.end() - 1) for m in re.finditer(r"\\resumeItem\s*\{", block)]
+
+
+def _original(experience: str, projects: str, skills: str) -> tuple[dict, dict[str, str], str]:
+    """The user's own lines: as text with ids, as LaTeX by id, and the older jobs' LaTeX."""
+    raw: dict[str, str] = {}
+
+    def remember(latex: str) -> str:
+        key = "E-" + hashlib.sha256(" ".join(latex.split()).encode()).hexdigest()[:8]
+        if key in raw:
+            raise CVError([f"template_repeats_a_line: '{_text(latex)[:60]}'"])
+        raw[key] = latex
+        return key
+
+    jobs = [m.start() for m in re.finditer(r"\\resumeSubheading(?![A-Za-z])", experience)]
+    end = experience.rindex("\\resumeSubHeadingListEnd")
+    main = experience[jobs[0] : jobs[1] if len(jobs) > 1 else end]
+    older = experience[jobs[1] : end].strip() if len(jobs) > 1 else ""
+    pieces = re.split(r"\\textbf\{\\small ([^{}]+)\}", main)
+    blocks = [("", pieces[0]), *zip(pieces[1::2], pieces[2::2], strict=True)]
+    groups = [
+        {
+            "heading": _plain(heading),
+            "bullets": [{"id": remember(b), "text": _text(b)} for b in _bullets(block)],
+        }
+        for heading, block in blocks
+    ]
+    shown = []
+    for block in projects.split("\\resumeProjectHeading")[1:]:
+        heading = _argument(block, block.index("{"))
+        name, _, tech = _text(heading).replace("**", "").partition("|")
+        bullets = _bullets(block)
+        rows = "\n".join(f"    \\resumeItem{{{b}}}" for b in bullets)
+        shown.append(
+            {
+                "id": remember(f"\\resumeProjectHeading\n{{{heading}}}{{}}\n%ITEMS%\n{rows}"),
+                "name": name.strip(),
+                "tech": tech.strip(),
+                "bullets": [_text(b) for b in bullets],
+            }
+        )
+    rows = [
+        {"category": _plain(category), "items": re.split(r",\s+(?![^(]*\))", _text(items))}
+        for category, items in re.findall(r"\\textbf\{([^{}]+)\}\{:\s*([^{}]+)\}", skills)
+    ]
+    original = {"groups": [g for g in groups if g["bullets"]], "projects": shown, "skills": rows}
+    if not original["groups"] or not rows:
+        raise CVError(["template_has_no_bullets_or_skills"])
+    return original, raw, older
+
+
+@lru_cache(maxsize=4)
+def _layout_version(path: str, changed: int) -> str:
+    return layout(read_template(Path(path)))["version"]
+
+
+def layout_version(template_path: Path) -> str | None:
+    """Changes when main.tex or the layout rules change; None without a readable main.tex."""
+    try:
+        return _layout_version(str(template_path), Path(template_path).stat().st_mtime_ns)
+    except (OSError, CVError):
+        return None
+
+
+def _layout_now(folder: Path) -> str | None:
+    return layout_version(Path(folder).parent.parent / TEMPLATE_FILE)
 
 
 def read_template(path: Path) -> Template:
@@ -76,6 +176,9 @@ def read_template(path: Path) -> Template:
         header = body[body.index("\\begin{center}") : body.index("\\end{center}")]
         education = body[body.index("\\section{Education}") : body.index("\\section{Experience}")]
         experience = body[body.index("\\section{Experience}") : body.index("\\section{Projects}")]
+        projects = body[
+            body.index("\\section{Projects}") : body.index("\\section{Technical Skills}")
+        ]
         skills = body[body.index("\\section{Technical Skills}") :]
     except ValueError:
         raise CVError([f"template_not_recognised: {Path(path).name}"]) from None
@@ -86,38 +189,38 @@ def read_template(path: Path) -> Template:
     ]
     if not roles:
         raise CVError(["template_has_no_job_headings"])
+    comments = re.compile(r"(?m)(?<!\\)%.*$")
+    original, raw, older = _original(
+        *(comments.sub("", part) for part in (experience, projects, skills))
+    )
     return Template(
         preamble=preamble,
         header=header + "\\end{center}",
         education=re.sub(r"(?m)^%.*$", "", education).strip(),
         roles=roles,
         headings=[_plain(h) for h in re.findall(r"\\textbf\{\\small ([^{}]+)\}", experience)],
-        skill_categories=[_plain(c) for c in re.findall(r"\\textbf\{([^{}]+)\}\{:", skills)],
+        skill_categories=[row["category"] for row in original["skills"]],
+        original=original,
+        raw=raw,
+        older_jobs=older,
     )
 
 
 def budget_guide() -> dict:
-    """How the checker counts lines, and a one-page plan that fitted in real renders."""
+    """How much room the additions have, and how the checker counts it."""
     return {
-        "lines_per_page_count": BUDGET_LINES,
+        "room_lines": ROOM_LINES,
         "counting": (
-            f"Each job adds 2 lines for its title and company rows (fixed). A functional heading "
-            f"adds {HEADING_LINES} ({OLDER_JOB_HEADING_LINES} over an older job on a one-page CV: leave "
-            f"it out there), a project heading {HEADING_LINES}. A bullet adds one line per "
-            f"{BULLET_CHARS} characters, rounded up (bold text counts 10% wider). A skills row adds "
-            f"one line per {SKILL_CHARS} characters of 'Category: item, item'. Header and "
-            "education are fixed and not counted."
+            f"Only additions count. Page 1 (main job): a new bullet takes one line per {BULLET_CHARS} "
+            f"characters, rounded up (bold text counts 10% wider), a heading the original does not "
+            f"use {HEADING_LINES}. Page 2: new project bullets the same way, a new project's "
+            f"heading {HEADING_LINES}, and each extra line a skills row grows by, at {SKILL_CHARS} "
+            "characters of 'Category: item, item' a line."
         ),
-        "one_page_plan": (
-            "About 34 lines: main job 6 or 7 bullets of 1 or 2 lines under 2 headings (the one-line "
-            "overview first); each older job 1 bullet of one line (under 100 characters); 2 "
-            "projects with 3 bullets in total; 4 skill rows of one line each."
-        ),
-        "two_page_plan": (
-            "About 70 to 78 lines: main job 13 to 18 bullets of 1 or 2 lines under 3 or 4 headings "
-            "(the one-line overview first); each older job 2 or 3 one-line bullets; 4 or 5 projects "
-            "with 2 or 3 bullets each; 6 to 8 skill rows. At least 60 lines (the checker's minimum), "
-            "or page 2 is nearly empty: then use 1 page."
+        "limits": f"At most {MAX_NEW_BULLETS} new bullets and {MAX_NEW_SKILLS} new skills in all.",
+        "plan": (
+            "2 or 3 new bullets for the main job, one new project with 2 or 3 bullets (or 1 or 2 "
+            "bullets added to an original project), and the skills the posting names."
         ),
     }
 
@@ -129,7 +232,8 @@ def layout(template: Template) -> dict:
         "titles": list(dict.fromkeys(title for title, _ in template.roles)),
         "headings": list(dict.fromkeys([*template.headings, *cvrules.HEADING_VARIANTS])),
         "skill_categories": template.skill_categories,
-        "budget_lines": BUDGET_LINES,
+        "original": template.original,
+        "room_lines": ROOM_LINES,
         "budget": budget_guide(),
         "rules_version": cvrules.RULES_VERSION,
     }
@@ -195,44 +299,64 @@ def _rich(text: str) -> str:
     return "".join(f"\\textbf{{{escape(p)}}}" if i % 2 else escape(p) for i, p in enumerate(parts))
 
 
-def _items(bullets: list[Bullet]) -> str:
-    rows = "\n".join(f"    \\resumeItem{{{_rich(b.text)}}}" for b in bullets)
-    return f"\\resumeItemListStart\n{rows}\n\\resumeItemListEnd\n"
+def _item(bullet: Bullet) -> str:
+    return f"    \\resumeItem{{{_rich(bullet.text)}}}"
 
 
-def latex(content: CVContent, template: Template) -> str:
-    roles = {role.title: role for role in content.experience}
+def _list(rows: list[str]) -> str:
+    return "\\resumeItemListStart\n" + "\n".join(rows) + "\n\\resumeItemListEnd\n"
+
+
+def latex(
+    content: CVContent, template: Template, *, gap: str = "1.5pt", new_page: bool = True
+) -> str:
+    """The whole CV: the original's own LaTeX in the writer's order, with the additions."""
+    whole = assemble(content, template.original)
     # The template's \resumeItem puts a space before its \vspace; when a bullet fills its last line
     # exactly, that space starts an empty line. Dropping the one space changes nothing else.
     preamble = template.preamble.replace("{#1 \\vspace{-2pt}}", "{#1\\vspace{-2pt}}")
     out = [
         preamble,
         TEXT_FONTS,
+        "\\renewcommand{\\resumeItemListStart}{\\begin{itemize}"
+        f"[topsep=1pt,partopsep=0pt,itemsep={gap},parsep=0pt]}}",
         "\\begin{document}",
         template.header,
         template.education,
         "\\section{Experience}\n\\resumeSubHeadingListStart",
+        "\\resumeSubheading" + "".join(f"{{{a}}}" for a in template.roles[0][1]),
+        "",
+        "\\vspace{5pt}",
     ]
-    for title, args in template.roles:
-        out.append("\\resumeSubheading" + "".join(f"{{{a}}}" for a in args))
-        groups = roles[title].groups
-        for index, group in enumerate(groups):
-            if group.heading:
-                # The blank line ends the heading's paragraph, or the two overprint.
-                gap = "\n\\vspace{10pt}\n" if index == 0 else "\n\\vspace{-2pt}\n"
-                out.append(f"{gap}\\textbf{{\\small {escape(group.heading)}}}\n\\vspace{{-2pt}}")
-            out.append(_items(group.bullets))
-    out.append("\\resumeSubHeadingListEnd\n\n\\section{Projects}\n\\resumeSubHeadingListStart")
-    for project in content.projects:
-        tech = escape(", ".join(project.tech))
-        out.append(
-            "\\resumeProjectHeading\n"
-            f"{{\\textbf{{{escape(project.name)}}} $|$ \\emph{{{tech}}}}}{{}}"
-        )
-        out.append(_items(project.bullets))
-    rows = " \\\\[3.5pt]\n".join(
-        f"\\textbf{{{escape(g.category)}}}{{: {escape(', '.join(g.items))}}}"
-        for g in content.skills
+    for heading, bullets in whole.groups:
+        if heading:
+            # The blank line ends the paragraph before, or the two overprint.
+            out.append(f"\n\\textbf{{\\small {escape(heading)}}}\\vspace{{-3pt}}")
+        rows = [
+            f"    \\resumeItem{{{template.raw[b]}}}" if isinstance(b, str) else _item(b)
+            for b in bullets
+        ]
+        out.append(_list(rows) + "\\vspace{1pt}")
+    if new_page and template.older_jobs:
+        out.append("\\pagebreak")
+    out += [
+        template.older_jobs,
+        "\\resumeSubHeadingListEnd\n\n\\section{Projects}\n\\resumeSubHeadingListStart",
+    ]
+    for kept, new, added in whole.projects:
+        if kept:
+            heading, rows = template.raw[kept["id"]].split("\n%ITEMS%\n")
+            out += [heading, _list([rows, *map(_item, added)])]
+        else:
+            tech = escape(", ".join(new.tech))
+            out += [
+                "\\resumeProjectHeading\n"
+                f"{{\\textbf{{{escape(new.name)}}} $|$ \\emph{{{tech}}}}}{{}}",
+                _list([_item(b) for b in new.bullets]),
+            ]
+    rows = " \\\\[1.5pt]\n".join(
+        f"\\textbf{{{escape(category)}}}{{: {escape(', '.join(items))}}}"
+        for category, items in whole.skills
     )
     out.append(
         "\\resumeSubHeadingListEnd\n\n\\section{Technical Skills}\n"
@@ -240,6 +364,15 @@ def latex(content: CVContent, template: Template) -> str:
         f"{rows}\n}}}}\n\\end{{itemize}}\n\\end{{document}}\n"
     )
     return "\n".join(out)
+
+
+def typeset(content: CVContent, template: Template, target: Path) -> int:
+    """Compile with the loosest spacing that fits; returns the page count of the last try."""
+    for gap, new_page in SPACING:
+        pages = compile_pdf(latex(content, template, gap=gap, new_page=new_page), target)
+        if pages <= PAGES:
+            break
+    return pages
 
 
 def find_pdflatex() -> str:
@@ -289,13 +422,25 @@ def _letters(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.casefold())
 
 
-def missing_text(pdf: Path, content: CVContent) -> list[str]:
-    """Bullets, project names and skill categories whose text cannot be extracted from the PDF."""
+def missing_text(pdf: Path, content: CVContent, template: Template) -> list[str]:
+    """Lines of the finished CV that cannot be extracted from the PDF: every original bullet in
+    full, every original project and skill, and the additions."""
     extracted = _letters(" ".join(page.extract_text() or "" for page in PdfReader(pdf).pages))
-    wanted = [b.text for r in content.experience for g in r.groups for b in g.bullets]
-    wanted += [b.text for p in content.projects for b in p.bullets]
-    wanted += [p.name for p in content.projects] + [s.category for s in content.skills]
-    return [w for w in wanted if _letters(plain(w))[:40] not in extracted]
+    own = template.original
+    wanted = [b["text"] for g in own["groups"] for b in g["bullets"]]
+    wanted += [_text(b) for b in _bullets(template.older_jobs)]
+    wanted += [title for title, _ in template.roles]
+    for project in own["projects"]:
+        wanted += [project["name"], *project["bullets"]]
+    for category, items in assemble(content, own).skills:
+        wanted += [category, *items]
+    for group in content.experience:
+        wanted += [group.heading, *(b.text for b in group.bullets if isinstance(b, Bullet))]
+    for project in content.projects:
+        new = isinstance(project, Project)
+        wanted += [project.name] if new else []
+        wanted += [b.text for b in (project.bullets if new else project.add)]
+    return [w for w in wanted if _letters(plain(w)) not in extracted]
 
 
 def pdf_name(template: Template, company: str) -> str:
@@ -331,6 +476,12 @@ def read_status(folder: Path) -> dict | None:
         return None
 
 
+def _layout_changed(folder: Path, status: dict) -> bool:
+    """main.tex was edited since this CV was made (the CV prints its lines)."""
+    now = _layout_now(folder)
+    return bool(now and status.get("layout_version") and status["layout_version"] != now)
+
+
 def failed_attempts(folder: Path, *, fingerprint: str, profile_hash: str) -> tuple[int, list]:
     """Failed renders of these exact inputs so far, and the last one's reasons."""
     status = read_status(folder) or {}
@@ -339,6 +490,7 @@ def failed_attempts(folder: Path, *, fingerprint: str, profile_hash: str) -> tup
         or status.get("job_fingerprint") != fingerprint
         or status.get("profile_hash") != profile_hash
         or status.get("rules_version") != cvrules.RULES_VERSION
+        or _layout_changed(folder, status)
     ):
         return 0, []
     return status.get("failures", 1), status.get("errors", [])
@@ -353,6 +505,7 @@ def current_pdf(folder: Path, *, fingerprint: str, profile_hash: str) -> Path | 
         status.get("job_fingerprint") != fingerprint
         or status.get("profile_hash") != profile_hash
         or status.get("rules_version") != cvrules.RULES_VERSION
+        or _layout_changed(folder, status)
     ):
         return None
     pdf = Path(folder) / status["pdf"]
@@ -387,10 +540,10 @@ def render(
             raise CVError(report.errors)
         with tempfile.TemporaryDirectory(prefix="job-scraper-cv-") as work:
             draft = Path(work) / "draft.pdf"
-            pages = compile_pdf(latex(content, template), draft)
-            if pages > content.pages:
-                raise CVError([f"too_long: {pages} pages, this CV asks for {content.pages}"])
-            lost = missing_text(draft, content)
+            pages = typeset(content, template, draft)
+            if pages > PAGES:
+                raise CVError([f"too_long: {pages} pages, at most {PAGES}: add less"])
+            lost = missing_text(draft, content, template)
             if lost:
                 raise CVError([f"text_not_extractable: '{plain(w)[:60]}'" for w in lost])
             name = pdf_name(template, company)
@@ -404,7 +557,7 @@ def render(
         previous = read_status(folder) or {}
         same = previous.get("state") == "failed" and all(
             previous.get(k) == status.get(k)
-            for k in ("job_fingerprint", "profile_hash", "rules_version")
+            for k in ("job_fingerprint", "profile_hash", "rules_version", "layout_version")
         )
         failures = (previous.get("failures", 0) if same else 0) + 1
         _write_json(folder / STATUS_FILE, {**status, "errors": error.reasons, "failures": failures})
@@ -416,7 +569,7 @@ def render(
         state="needs_review" if open_ else "writer_confirmed" if report.confirmed else "ready",
         pdf=name,
         pages=pages,
-        estimated_lines=report.estimated_lines,
+        added_lines=report.added_lines,
         writer_confirmed_warnings=report.confirmed,
         open_warnings=open_,
     )

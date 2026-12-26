@@ -2,6 +2,18 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-27 — Tailored CVs only add to the user's own CV
+
+| Item | Detail |
+|---|---|
+| Decision | The user's original CV is kept whole in every tailored CV: content may be added and reordered, never removed. Chosen after three trial CVs (`work/cv-addonly/`, git-ignored). |
+| Change | New written format `cv-v2` (additions and an order only); `cvcheck.assemble` restores every original line; `cvbuild` prints the original LaTeX, always two pages; rules rewritten; room of 8 added lines a page, at most 6 new bullets and 10 new skills. Editing `main.tex` now makes CVs out of date. |
+| Commit | Tag `cv-add-only`. |
+| Tests | 1,530 passed (run in parts), Ruff, `pip check` and `git diff --check` clean. Three real jobs (41262, 45543, 34046) written by hand rendered on two pages with every original line found in the PDF. All 92 exported jobs can meet the posting-technology rule within the limits. |
+| Effect | New `RULES_VERSION` and layout: every rendered CV becomes out of date and is queued again once this runs on the server. The routine prompt is unchanged. |
+| Privacy | `cv/layout.json` now also holds the original experience, project and skill lines (no contact details, no education). Authorized by the user on 2026-12-27 and added to AGENTS.md rule 5. |
+| Limit | Not tried with the cloud writer (Sonnet 5.6). The original still says Elasticsearch 7.x while the approved profile says 8. |
+
 ## 2026-12-27 — Himalayas is collected every night
 
 | Item | Detail |

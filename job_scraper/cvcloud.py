@@ -4,7 +4,8 @@ The exchange folder is the private judging repo (for the cloud CV routine) or an
 (for a local fallback session); both get the same files under `cv/`:
 
   README.md, CV_WRITING_RULES.md, CV_STYLE.md, HUMANIZER_NOTICE.txt   from `cvrules`
-  layout.json     titles, headings, skill categories and line budget from main.tex (no contacts)
+  layout.json     from main.tex: titles, headings, the original bullets, projects and skills with
+                  ids, and the room left (no contacts, no education)
   profile.json    the sanitized approved profile, for the checker (`judge.profile_data`)
   evidence.json   the same facts for the writer: each citable line once with its id, the skills
   jobs/<id>.json  the job's brief: its existing verdict, vacancy terms, tools the profile lacks
@@ -113,7 +114,6 @@ def job_brief(store, config, job_id: int, row: dict | None = None) -> dict:
     for r in requirements:
         if r["kinds"] != ["eligibility"]:
             counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
-    judged = sum(counts.values())
     return {
         "schema": "cv-job-v1",
         "job_id": job_id,
@@ -130,8 +130,6 @@ def job_brief(store, config, job_id: int, row: dict | None = None) -> dict:
         },
         "requirements": requirements,
         "requirement_counts": counts,
-        # Most of what the vacancy asks is met: the writer may use two pages (CV_WRITING_RULES).
-        "strong_match": bool(judged) and counts.get("met", 0) * 2 >= judged,
         "asks_for_ai_coding_tools": bool(AI_CODING_TOOLS.search(content["description"])),
         "posting_technologies": found,
         "unsupported_technologies": [t for t in found if not cvcheck._term_in(t, known)],
@@ -175,6 +173,7 @@ def _exported_state(folder: Path, job_id: int, brief: dict) -> str | None:
         old.get("fingerprint") != brief["fingerprint"]
         or old.get("profile_hash") != brief["profile_hash"]
         or old.get("rules_version") != cvrules.RULES_VERSION
+        or old.get("layout_version") != brief["layout_version"]
         or (folder / "out" / f"{job_id}.json").exists()
     ):
         return None
@@ -213,6 +212,7 @@ def select(
             key=lambda r: (tab_of(r, picks) == "REVIEW", r.get("rank") or 10**9, r["job_id"]),
         )
     ]
+    layout_version = cvbuild.layout_version(Path(store.path).parent / cvbuild.TEMPLATE_FILE)
     picked, skipped = [], {}
     same_posting: dict[tuple, int] = {}
     for job_id in order:
@@ -254,6 +254,7 @@ def select(
             skipped[job_id] = "no_current_verdict"
             continue
         brief["tab"] = tab
+        brief["layout_version"] = layout_version
         inputs = {"fingerprint": brief["fingerprint"], "profile_hash": brief["profile_hash"]}
         failures, reasons = cvbuild.failed_attempts(root / str(job_id), **inputs)
         if reasons:

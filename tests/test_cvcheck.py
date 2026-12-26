@@ -18,7 +18,8 @@ PROFILE = {
             "Used Elasticsearch 7.x to modernize legacy systems, improving report response "
             "times by 5×+.\n"
             "Supported Staff Engineers on production issues.\n"
-            "Mentored up to 2 junior engineers concurrently (4 total).",
+            "Mentored up to 2 junior engineers concurrently (4 total).\n"
+            "Built billing reports in Python.",
             "dates": [],
         },
         {"text": "Data Intern — Beta, 2023. Scraped data using Python.", "dates": []},
@@ -44,8 +45,26 @@ LAYOUT = {
     "titles": ["Software Engineer", "Data Intern"],
     "headings": ["Backend & Systems Engineering", "Product Engineering"],
     "skill_categories": ["Programming Languages", "Backend Engineering"],
-    "budget_lines": {"1": 36, "2": 90},
-}
+    "room_lines": {"1": 8, "2": 8},
+    "original": {
+        "groups": [
+            {"heading": "Product Engineering", "bullets": [
+                {"id": "E-1", "text": "Shipped **billing screens**, 5×+ faster with A + B."},
+                {"id": "E-2", "text": "Built the admin console."}]},
+            {"heading": "Engineering Ownership", "bullets": [
+                {"id": "E-3", "text": "Planned sprints with Product and Design."}]},
+        ],
+        "projects": [
+            {"id": "E-4", "name": "Vision Thesis", "tech": "Python, PyTorch",
+             "bullets": ["Trained a deepfake detector."]},
+            {"id": "E-5", "name": "Old Game", "tech": "C", "bullets": ["Wrote a game."]},
+        ],
+        "skills": [
+            {"category": "Programming Languages", "items": ["SQL", "Python"]},
+            {"category": "Backend Engineering", "items": ["REST APIs", "Elasticsearch 7.x"]},
+        ],
+    },
+}  # fmt: skip
 
 
 def ids():
@@ -70,37 +89,27 @@ def bullet(text, field):
 
 def content():
     return {
-        "schema": "cv-v1",
+        "schema": "cv-v2",
         "job_id": 1,
         "job_fingerprint": "f",
         "profile_hash": profile()["profile_hash"],
         "experience": [
             {
-                "title": "Software Engineer",
-                "groups": [
-                    {
-                        "heading": "Backend & Systems Engineering",
-                        "bullets": [
-                            bullet(
-                                "Designed and developed **100+ REST API endpoints** using "
-                                "**Ruby on Rails**.",
-                                "experience[0].text[1]",
-                            ),
-                            bullet(
-                                "Modernized legacy systems with **Elasticsearch 7.x**, making "
-                                "report response times at least **5 times faster**.",
-                                "experience[0].text[3]",
-                            ),
-                        ],
-                    }
+                "heading": "Backend & Systems Engineering",
+                "bullets": [
+                    bullet(
+                        "Designed and developed **100+ REST API endpoints** using "
+                        "**Ruby on Rails**.",
+                        "experience[0].text[1]",
+                    ),
+                    "E-2",
+                    bullet(
+                        "Modernized legacy systems with **Elasticsearch**, making "
+                        "report response times at least **5 times faster**.",
+                        "experience[0].text[3]",
+                    ),
                 ],
-            },
-            {
-                "title": "Data Intern",
-                "groups": [
-                    {"bullets": [bullet("Scraped data with Python.", "experience[1].text[0]")]}
-                ],
-            },
+            }
         ],
         "projects": [
             {
@@ -113,6 +122,10 @@ def content():
     }
 
 
+def whole(data):
+    return cvcheck.assemble(cvcheck.CVContent.model_validate(data), LAYOUT["original"])
+
+
 def run(data, job=None):
     return cvcheck.check(cvcheck.CVContent.model_validate(data), profile(), LAYOUT, job or brief())
 
@@ -121,16 +134,86 @@ def errors(data, job=None):
     return " | ".join(run(data, job).errors)
 
 
-def with_text(text, role=0, number=0):
+def with_text(text, number=0):
     data = content()
-    data["experience"][role]["groups"][0]["bullets"][number]["text"] = text
+    data["experience"][0]["bullets"][number]["text"] = text
     return data
 
 
 def test_honest_cv_passes_cleanly():
     report = run(content())
     assert report.errors == [] and report.warnings == {}
-    assert 0 < report.estimated_lines < 36
+    assert report.added_lines == {"1": 3.5, "2": 2.5}
+
+
+def test_nothing_of_the_original_can_be_left_out():
+    """The writer sends an order and additions; every line it does not mention comes back."""
+    for data in (content(), {**content(), "experience": [], "projects": [], "skills": []}):
+        made = whole(data)
+        assert sorted(b for _, g in made.groups for b in g if isinstance(b, str)) == [
+            "E-1", "E-2", "E-3"]  # fmt: skip
+        assert {p["id"] for p, _, _ in made.projects if p} == {"E-4", "E-5"}
+        items = {(c, i) for c, row in made.skills for i in row}
+        for row in LAYOUT["original"]["skills"]:
+            assert {(row["category"], i) for i in row["items"]} <= items
+        assert run(data).errors == []
+    made = whole(content())
+    assert [h for h, _ in made.groups] == [
+        "Backend & Systems Engineering", "Product Engineering", "Engineering Ownership"]  # fmt: skip
+    assert made.skills[0] == ("Programming Languages", ["Python", "Go", "SQL"])
+
+
+def test_original_lines_are_kept_in_place_and_never_doubled():
+    def grouped(*groups):
+        data = content()
+        data["experience"] = [{"heading": h, "bullets": list(b)} for h, b in groups]
+        return errors(data)
+
+    assert (
+        grouped(("Engineering Ownership", ["E-3"]), ("Product Engineering", ["E-2", "E-1"])) == ""
+    )
+    assert "unknown_original_bullet" in grouped(("Product Engineering", ["E-9"]))
+    assert "original_bullet_used_twice" in grouped(("Product Engineering", ["E-1", "E-1"]))
+    assert "moved_under_another_original_heading" in grouped(("Engineering Ownership", ["E-1"]))
+    assert "original_heading_emptied 'Engineering Ownership'" in grouped(
+        ("Backend & Systems Engineering", ["E-3"])
+    )
+    assert "heading_used_twice" in grouped(
+        ("Product Engineering", ["E-1"]), ("Product Engineering", ["E-2"])
+    )
+    data = content()
+    data["projects"] = [{"keep": "E-4"}, {"keep": "E-4"}, {"keep": "E-0"}]
+    found = errors(data)
+    assert "original_project_used_twice" in found and "unknown_original_project" in found
+
+
+def test_a_bullet_the_original_already_has_is_refused():
+    data = with_text("Shipped the billing screens faster.")
+    assert "already_on_the_cv" in errors(data)
+    data = content()
+    data["projects"][0] = {
+        "name": "Vision Thesis",
+        "tech": ["PyTorch"],
+        "bullets": [bullet("Used 8,000+ frames.", "projects[1].text[0]")],
+    }
+    assert "project_already_on_the_cv" in errors(data)
+    data["projects"][0] = {
+        "keep": "E-4",
+        "add": [bullet("Built the Go HTTP API.", "projects[0].text[0]")],
+    }
+    assert "cites_a_different_project" in errors(data)
+
+
+def test_additions_have_a_limit():
+    data = content()
+    extra = [bullet(f"Built billing reports in Python {w}.", "experience[0].text[6]")
+             for w in ("alpha", "bravo", "delta", "gamma")]  # fmt: skip
+    data["experience"][0]["bullets"] += extra
+    assert "too_many_new_bullets: 7" in errors(data)
+    tight = {**LAYOUT, "room_lines": {"1": 3, "2": 2}}
+    report = cvcheck.check(cvcheck.CVContent.model_validate(content()), profile(), tight, brief())
+    text = " ".join(report.errors)
+    assert "too_long_on_page_1" in text and "too_long_on_page_2" in text
 
 
 # The audit's probes (2026-12-16): each was accepted by the old check.
@@ -152,16 +235,15 @@ def test_unsupported_claims_are_errors(text, expected):
 
 def test_magnitude_and_approximation_are_kept():
     data = with_text("Optimized database access across datasets with billions of records.")
-    data["experience"][0]["groups"][0]["bullets"][0]["sources"] = [ids()["experience[0].text[2]"]]
+    data["experience"][0]["bullets"][0]["sources"] = [ids()["experience[0].text[2]"]]
     assert "magnitude_not_in_source 'billions'" in errors(data)
     data = content()
     data["projects"][0] = {
-        "name": "Vision Thesis",
-        "tech": ["PyTorch"],
-        "bullets": [bullet("Reached ROC-AUC 0.88 on 8,000+ frames.", "projects[1].text[0]")],
+        "keep": "E-4",
+        "add": [bullet("Reached ROC-AUC 0.88 on 8,000+ frames.", "projects[1].text[0]")],
     }
     assert "qualifier_dropped '0.88'" in errors(data)
-    data["projects"][0]["bullets"][0]["text"] = (
+    data["projects"][0]["add"][0]["text"] = (
         "Reached ROC-AUC of approximately 0.88 on 8,000+ frames."
     )
     assert errors(data) == ""
@@ -176,7 +258,7 @@ def test_strong_verbs_need_review_not_rejection(verb):
 
 def test_strong_verb_over_a_supporting_role_is_an_error():
     data = with_text("Led Staff Engineers on production issues.")
-    data["experience"][0]["groups"][0]["bullets"][0]["sources"] = [ids()["experience[0].text[4]"]]
+    data["experience"][0]["bullets"][0]["sources"] = [ids()["experience[0].text[4]"]]
     assert "ownership_raised 'led'" in errors(data)
 
 
@@ -196,7 +278,10 @@ def test_kept_review_lines_need_a_quote_from_the_cited_text():
 def test_errors_cannot_be_confirmed_away():
     data = with_text("Designed and developed 100 REST API endpoints using Ruby on Rails.")
     data["reviewed_warnings"] = [
-        {"id": "Software Engineer 1.1: qualifier_dropped", "evidence": "Designed and developed"}
+        {
+            "id": "Backend & Systems Engineering +1: qualifier_dropped",
+            "evidence": "Designed and developed",
+        }
     ]
     report = run(data)
     assert any("qualifier_dropped" in e for e in report.errors) and report.confirmed == {}
@@ -231,9 +316,7 @@ def test_100_plus_is_not_more_than_100_or_exactly_100(text):
 def test_up_to_and_totals_keep_their_meaning():
     def mentoring(text):
         data = with_text(text)
-        data["experience"][0]["groups"][0]["bullets"][0]["sources"] = [
-            ids()["experience[0].text[5]"]
-        ]
+        data["experience"][0]["bullets"][0]["sources"] = [ids()["experience[0].text[5]"]]
         return errors(data)
 
     assert mentoring("Mentored up to 2 junior engineers at a time (4 total).") == ""
@@ -243,35 +326,37 @@ def test_up_to_and_totals_keep_their_meaning():
 
 def test_headings_and_skill_categories_come_from_the_approved_lists():
     data = content()
-    data["experience"][0]["groups"][0]["heading"] = "Kubernetes Leadership"
+    data["experience"][0]["heading"] = "Kubernetes Leadership"
     data["skills"][0]["category"] = "Expert Java Skills"
     found = errors(data)
     assert "heading_not_allowed 'Kubernetes Leadership'" in found
     assert "skill_category_not_allowed 'Expert Java Skills'" in found
 
 
-def test_skills_are_from_the_profile_once_and_without_ratings():
+def test_new_skills_are_from_the_profile_once_and_not_on_the_cv_yet():
     data = content()
-    data["skills"].append({"category": "Backend Engineering", "items": ["Go", "Kafka"]})
+    data["skills"].append(
+        {"category": "Backend Engineering", "items": ["Go", "Kafka", "Elasticsearch 8", "Python"]}
+    )
     found = errors(data)
+    assert "skill_already_on_the_cv 'Elasticsearch 8'" in found  # the original says 7.x
+    assert "skill_already_on_the_cv 'Python'" in found
     assert "skill_listed_twice 'Go'" in found and "skill_not_in_profile 'Kafka'" in found
 
 
 def test_evidence_boundaries():
     data = content()
-    data["experience"][1]["groups"][0]["bullets"][0]["sources"] = [ids()["experience[0].text[1]"]]
+    data["experience"][0]["bullets"][0]["sources"] = [ids()["experience[1].text[0]"]]
     assert "cites_a_different_job" in errors(data)
     data = content()
-    data["experience"][1]["groups"][0]["bullets"][0]["sources"] = [ids()["projects[0].text[0]"]]
+    data["experience"][0]["bullets"][0]["sources"] = [ids()["projects[0].text[0]"]]
     assert "is not from experience" in errors(data)
     data = content()
     data["projects"][0]["bullets"].append(bullet("Used Python.", "projects[1].text[0]"))
     assert "bullets_must_come_from_one_project" in errors(data)
     data = content()
     data["projects"][0]["tech"].append("PyTorch")
-    data["experience"].pop()
-    found = errors(data)
-    assert "tech_not_in_project 'PyTorch'" in found and "job_left_out 'Data Intern'" in found
+    assert "tech_not_in_project 'PyTorch'" in errors(data)
 
 
 @pytest.mark.parametrize(
@@ -306,7 +391,7 @@ def test_team_project_and_duplicates():
     data["projects"][0]["bullets"][0]["text"] = "Built the Go HTTP API."
     assert "Chat App:team_project" in run(data).warnings
     data = content()
-    group = data["experience"][0]["groups"][0]["bullets"]
+    group = data["experience"][0]["bullets"]
     group.append(dict(group[0]))
     assert "duplicate_of" in errors(data)
 
@@ -326,16 +411,6 @@ def test_posting_tools_the_profile_lacks_cannot_appear():
     assert "tool_not_in_source 'Terraform'" in errors(
         with_text("Designed 100+ REST API endpoints with terraform."), job
     )
-
-
-def test_page_budget():
-    report = cvcheck.check(
-        cvcheck.CVContent.model_validate(content()),
-        profile(),
-        {**LAYOUT, "budget_lines": {"1": 5, "2": 90}},
-        brief(),
-    )
-    assert any(e.startswith("too_long_for_1_page") for e in report.errors)
 
 
 def test_claims_reads_qualifiers_units_and_spelled_numbers():
@@ -371,7 +446,9 @@ def test_cloud_command_checks_exchange_files(tmp_path, capsys):
     data = with_text("Spearheaded **100+ REST API endpoints** using Ruby on Rails.")
     (folder / "out" / "1.json").write_text(json.dumps(data), encoding="utf-8")
     assert cvcheck.main(["--repo", str(tmp_path), "1"]) == 1
-    assert "REVIEW Software Engineer 1.1:strong_verb:spearheaded" in capsys.readouterr().out
+    assert (
+        "REVIEW Backend & Systems Engineering +1:strong_verb:spearheaded" in capsys.readouterr().out
+    )
     (folder / "out" / "1.json").write_text("{not json", encoding="utf-8")
     assert cvcheck.main(["--repo", str(tmp_path), "1"]) == 1
     assert "unreadable_cv_file" in capsys.readouterr().out
@@ -386,16 +463,18 @@ def test_the_writer_is_told_every_schema_limit():
         "at most 9",
         "at most 420 characters",
         "1 to 6 `sources`",
+        "at most 6 new bullets and 10 new skills",
         "at most 8 bullets",
         "at most 60 characters",
-        "at most 5 groups",
-        "at most 4 bullets",
+        "at most 7 headings",
+        "at most 3 bullets",
+        "at most 2 added bullets",
         "at most 90 characters",
-        "at most 20 items",
-        "at most 40 characters",
-        "at most 6 projects and 10 skills rows",
+        "at most 20 listed items",
+        "at most 10 projects and 10 skills rows",
     ):
         assert phrase in rules, phrase
+    assert (cvcheck.MAX_NEW_BULLETS, cvcheck.MAX_NEW_SKILLS) == (6, 10)
     fields = cvcheck.Project.model_fields["tech"].metadata
     assert any(getattr(m, "max_length", None) == 9 for m in fields)
 
@@ -454,9 +533,8 @@ def test_posting_terms_the_profile_has_must_appear_somewhere():
     }
     content = cvcheck.CVContent.model_validate(
         {
-            "schema": "cv-v1", "job_id": 1, "job_fingerprint": "f", "profile_hash": "h",
-            "experience": [{"title": "Engineer", "groups": [{"bullets": [
-                {"text": "Built APIs in Python.", "sources": ["P-a"]}]}]}],
+            "schema": "cv-v2", "job_id": 1, "job_fingerprint": "f", "profile_hash": "h",
+            "experience": [{"bullets": [{"text": "Built APIs in Python.", "sources": ["P-a"]}]}],
             "projects": [{"name": "Demo", "tech": ["Node.js"], "bullets": [
                 {"text": "Built a service.", "sources": ["P-b"]}]}],
             "skills": [{"category": "Tools", "items": ["Docker"]}],
@@ -466,8 +544,11 @@ def test_posting_terms_the_profile_has_must_appear_somewhere():
         "posting_technologies": ["Python", "Linux", "Node.js", "Docker", "Kubernetes", "js"],
         "unsupported_technologies": ["Kubernetes"],
     }
-    missing = cvcheck.posting_terms_left_out(content, data, brief)
+    original = {"groups": [], "projects": [], "skills": []}
+    missing = cvcheck.posting_terms_left_out(content, data, brief, original)
     assert [m.split("'")[1] for m in missing] == ["Linux"]  # in the profile, not on the CV
+    original["skills"] = [{"category": "Tools", "items": ["Linux"]}]  # an original line counts
+    assert cvcheck.posting_terms_left_out(content, data, brief, original) == []
 
 
 def test_a_reworded_readme_remark_is_still_an_internal_note():
@@ -503,34 +584,6 @@ def test_the_same_work_without_the_count_is_fine():
     assert not report.errors
 
 
-def test_a_heading_over_an_older_job_costs_more_on_a_one_page_cv():
-    def lines(pages, *headings):
-        groups = [
-            {
-                "title": title,
-                "groups": [{"heading": h, "bullets": [{"text": "Did.", "sources": []}]}],
-            }
-            for title, h in zip(("Main", "Older"), headings, strict=True)
-        ]
-        made = cvcheck.CVContent.model_construct(
-            pages=pages,
-            experience=[cvcheck.Role.model_construct(**_role(g)) for g in groups],
-            projects=[],
-            skills=[],
-        )
-        return cvcheck.estimate_lines(made)
-
-    def _role(g):
-        group = g["groups"][0]
-        bullets = [cvcheck.Bullet.model_construct(**b) for b in group["bullets"]]
-        made = cvcheck.Group.model_construct(heading=group["heading"], bullets=bullets)
-        return {"title": g["title"], "groups": [made]}
-
-    plain, headed = lines(1, "Work", ""), lines(1, "Work", "Teaching")
-    assert headed - plain == pytest.approx(cvcheck.OLDER_JOB_HEADING_LINES)
-    assert lines(2, "Work", "Teaching") - lines(2, "Work", "") == pytest.approx(1.4)
-
-
 def test_spring_the_season_is_not_the_framework():
     for season in ("Dean's List (Spring 2024, Fall 2024 & Spring 2025).", "Coursework (Spring '25)",
                    "Taught in the Spring semester", "Spring, 2025"):  # fmt: skip
@@ -543,7 +596,7 @@ def test_spring_the_season_is_not_the_framework():
             "projects": [{"text": "Coursework (Spring 2025) | Python."}]}  # fmt: skip
     brief = {"posting_technologies": ["Spring"], "unsupported_technologies": []}
     written = cvcheck.CVContent.model_validate(content())
-    assert cvcheck.posting_terms_left_out(written, data, brief) == []
+    assert cvcheck.posting_terms_left_out(written, data, brief, LAYOUT["original"]) == []
     cited = "Vision coursework (Spring 2025) | Python."
     report = cvcheck.Report()
     cvcheck.claim_problems("Built Spring services.", cited, "x", ["Spring"], report)
@@ -589,13 +642,11 @@ def test_a_company_is_not_sent_its_own_assessment():
     assert not cvcheck.own_assessment(text, "")
 
 
-def test_the_writer_is_told_the_new_style():
+def test_the_writer_is_told_to_add_and_never_remove():
     from job_scraper import cvrules
 
     rules = " ".join(cvrules.CV_WRITING_RULES.split())
-    assert "cut to ONE line" in rules and "No math or note signs" in rules
+    assert "You never remove, shorten or reword an original line" in rules
+    assert "No math or note signs" in rules and '"schema": "cv-v2"' in rules
     assert "take-home assessment never appears" in rules
     assert "Lead with the result" in cvrules.CV_STYLE
-    # the example overview obeys the checker it is written for
-    example = "Contributing to **Jarvis** (CRM for **30K+ sales personnel**) and **Torpedo**"
-    assert example in rules and cvcheck.odd_sign(example) is None

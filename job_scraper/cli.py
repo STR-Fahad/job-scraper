@@ -128,7 +128,7 @@ def main(argv=None):
     matching.add_argument("--include-history", action="store_true")
     tailored = sub.add_parser("cv", help="Tailored CVs: export jobs, import, render, prompt")
     tailored.add_argument("action", choices=["export", "import", "render", "prompt"])
-    tailored.add_argument("--file", type=Path, help="render: the cv-v1 JSON to check and typeset")
+    tailored.add_argument("--file", type=Path, help="render: the cv-v2 JSON to check and typeset")
     tailored.add_argument(
         "--repo",
         type=Path,
