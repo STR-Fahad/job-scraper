@@ -478,3 +478,11 @@ def test_remotejobs_reads_each_category_once_per_job(rows, make_collector):
     assert "search_facts" not in jobs[0].raw
     assert [j.workplace_type for j in jobs] == ["remote", "hybrid"]
     assert jobs[0].restrictions == {"candidate_required_location": "Anywhere in the World"}
+
+
+def test_himalayas_has_no_wait_between_runs():
+    from job_scraper.config import SourceConfig
+
+    config = SourceConfig(source="himalayas", page_size=50)
+    assert config.cooldown_seconds == 0 and config.page_size == 20
+    assert SourceConfig(source="himalayas", cooldown_seconds=60).cooldown_seconds == 60

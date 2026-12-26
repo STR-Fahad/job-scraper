@@ -38,7 +38,8 @@ class SourceConfig(BaseModel):
             raise ValueError("region is supported only for Lever")
         if self.source == "himalayas":
             self.page_size = min(self.page_size, 20)
-            self.cooldown_seconds = max(self.cooldown_seconds, 86400)
+            # No minimum wait (user decision 2026-12-27): 24 hours made the nightly run skip it
+            # every second night, because the run reaches it a few minutes earlier or later.
         if self.source in {
             "jobicy",
             "remoteok",

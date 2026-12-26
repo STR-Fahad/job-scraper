@@ -2,6 +2,16 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-27 — Himalayas is collected every night
+
+| Item | Detail |
+|---|---|
+| Problem | Himalayas had a fixed 24-hour wait. The nightly run reached it a few minutes before the wait ended, so it was skipped every second night (2026-12-21, 23 and 25 UTC). |
+| Change | `config.SourceConfig` no longer sets a minimum wait for Himalayas (user decision). The page size, the 2 seconds between requests and waits the site itself asks for (`Retry-After`) are unchanged. |
+| Commit | Tag `himalayas-every-night`. |
+| Tests | 1,526 passed and Ruff clean on a clean copy of the last commit plus this change; `pip check` clean. |
+| Limit | A second collection on the same day now reads Himalayas again. Whether Himalayas publishes its own limit was not checked. Not on the server until pushed and pulled. |
+
 ## 2026-12-23 — New CV writing style, all CVs rewritten
 
 | Item | Detail |
