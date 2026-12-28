@@ -579,6 +579,7 @@ def test_session_judgment_is_shown_with_provenance_and_quotes(tmp_path, monkeypa
     assert "Claude&#x27;s CV comparison" in body or "Claude's CV comparison" in body
     assert "Claude session judgment" in body
     assert "met" in body and "Python REST APIs" in body  # a cited CV quote is shown
+    assert "<blockquote>" in body and "&lt;blockquote" not in body
     assert "not employer-confirmed hiring in Pakistan" in body
     _, _, listing = call(app, "GET", "/jobs?final=ELIGIBLE&relevance=&eligibility=")
     assert "Backend Python Engineer" in listing and "Claude session judgment" in listing

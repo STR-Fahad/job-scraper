@@ -640,7 +640,7 @@ def judgment_panel(explain) -> str:
     rows = []
     for v in explain.get("judgment_requirements", []):
         cv = "<br>".join(
-            f"<span class='small'><code>{e(x['evidence_id'])}</code> {e(_quote(x['quote'], 220))}"
+            f"<span class='small'><code>{e(x['evidence_id'])}</code> {_quote(x['quote'], 220)}"
             "</span>"
             for x in v.get("cv_evidence", [])
         )
@@ -648,7 +648,7 @@ def judgment_panel(explain) -> str:
             f"<tr><td><code>{e(v['requirement_id'])}</code><br>"
             f"<span class='small mute'>{e(', '.join(v['kinds']))}</span></td>"
             f"<td>{badge(VERDICT_BADGES.get(v['verdict'], 'neutral'), v['verdict'].replace('_', ' '))}"
-            f"</td><td class=small>{e(_quote(v.get('job_quote'), 220))}</td>"
+            f"</td><td class=small>{_quote(v.get('job_quote'), 220)}</td>"
             f"<td>{cv or '<span class=mute>none cited</span>'}</td>"
             f"<td class=small>{e(v.get('note', ''))}</td></tr>"
         )
