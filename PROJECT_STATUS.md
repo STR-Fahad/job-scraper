@@ -2,6 +2,16 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-28 — The nightly run collects all 18 enabled sources
+
+| Item | Detail |
+|---|---|
+| Problem | `scripts/collect_all.sh` left out eight enabled sources (fourdayweek, remotefirstjobs, realworkfromanywhere, remotejobs, railsjobs, pythonjobs, djangojobs, remoteyeah; last scanned 2026-12-14). Its busy-database retry looked for words the lock message does not use. "Claude's CV comparison" escaped its quotes twice and showed raw `<blockquote>` tags. |
+| Change | All 18 sources listed; the retry matches the messages of `locking.WriterLock` and SQLite; `render.judgment_panel` no longer escapes `_quote` output again. New `tests/test_scripts.py` fails when an enabled source is missing from the script. |
+| Commit | `0db17aa` (2026-12-28), local on the server, not pushed. |
+| Tests | 1,532 passed; `pip check` and `git diff --check` clean. Ruff not run: it is not installed on the server. |
+| Limit | The first nightly run with the new list has not happened yet. The running dashboard shows the quote fix only after a restart. |
+
 ## 2026-12-27 — Tailored CVs only add to the user's own CV
 
 | Item | Detail |
