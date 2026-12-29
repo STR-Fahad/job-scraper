@@ -2,6 +2,16 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-30 — A posting's own refusal beats the visa label
+
+| Item | Detail |
+|---|---|
+| Problem | A refusal in the text already cancelled Arbeitnow's sponsorship label, but many wordings were missed ("unable to provide employment sponsorship", "cannot sponsor", "can't" with either apostrophe). Found by Judge A on jobs 69328 and 69329. |
+| Change | `screening.refuses_sponsorship`; screening version `pakistan-0-3-v3.21`. Partial refusals and other kinds of sponsor are left alone. No judgment is touched or repeated. |
+| Effect | Read-only trial on the server's open jobs: 654 more refusals recognised; 22 jobs lose the offer mark, 19 of them go from Unverified to Ineligible in the screening. None was in Eligible or To review. |
+| Commit | Tag `visa-refusal-wins`. A new screening version makes every stored screening stale, so run `process` on the server right after pulling. |
+| Tests | Full suite run in parts, Ruff, `pip check` and `git diff --check` clean; 20 new cases. |
+
 ## 2026-12-30 — Newest jobs first on the main page
 
 | Item | Detail |
@@ -17,7 +27,7 @@
 |---|---|
 | Problem | `scripts/collect_all.sh` left out eight enabled sources (fourdayweek, remotefirstjobs, realworkfromanywhere, remotejobs, railsjobs, pythonjobs, djangojobs, remoteyeah; last scanned 2026-12-14). Its busy-database retry looked for words the lock message does not use. "Claude's CV comparison" escaped its quotes twice and showed raw `<blockquote>` tags. |
 | Change | All 18 sources listed; the retry matches the messages of `locking.WriterLock` and SQLite; `render.judgment_panel` no longer escapes `_quote` output again. New `tests/test_scripts.py` fails when an enabled source is missing from the script. |
-| Commit | `0db17aa` (2026-12-28), local on the server, not pushed. |
+| Commit | `0db17aa` (2026-12-28), pushed 2026-12-30, tag `nightly-all-18-sources`. |
 | Tests | 1,532 passed; `pip check` and `git diff --check` clean. Ruff not run: it is not installed on the server. |
 | Limit | The first nightly run with the new list has not happened yet. The running dashboard shows the quote fix only after a restart. |
 

@@ -8,7 +8,12 @@ from job_scraper.config import SourceConfig
 from job_scraper.judgecloud import CLOUD_RULES
 from job_scraper.models import Job, Statistics
 from job_scraper.normalization import keep_visa_mark
-from job_scraper.screening import classify, relocation_offer
+from job_scraper.screening import (
+    classify,
+    refuses_sponsorship,
+    relocation_offer,
+    sponsorship_evidence,
+)
 
 OFFERS = [
     "We offer visa sponsorship and a relocation package to Berlin.",
@@ -109,6 +114,55 @@ def test_a_source_that_lists_a_job_as_sponsoring_counts_unless_the_text_refuses(
         update={"restrictions": listed.restrictions}
     )
     assert classify(refused).decisions["geography"].status == "INELIGIBLE"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Sponsorship:\nWe are unable to provide employment sponsorship for this role.",
+        "We can\u2019t offer visa sponsorship, but we review sponsorship role by role.",
+        "We cannot sponsor work visas for this role.",
+        "This role does not support Visa sponsorship.",
+        "At the moment, this role isn\u2019t open to visa sponsorship applications.",
+        "This position is not eligible for employment visa sponsorship now or in the future.",
+        "Visa sponsorship for this role is currently not available.",
+        "Relocation and visa sponsorship are not provided.",
+        "Candidates must have the right to work in the UK without requiring employer sponsorship.",
+        "Please note we are not a licensed sponsor.",
+    ],
+)
+def test_the_postings_own_refusal_beats_the_source_label(text):
+    marked = job(text).model_copy(
+        update={"restrictions": {"visaSponsorship": "listed by Arbeitnow"}}
+    )
+    assert refuses_sponsorship(text) and sponsorship_evidence(marked) is None
+    assert classify(marked).decisions["geography"].status == "INELIGIBLE"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "However, we aren\u2019t able to successfully sponsor visas for every role and every candidate.",
+        "While we cannot guarantee your visa, we have been successful in sponsoring candidates.",
+        "We welcome applications from candidates who require visa sponsorship.",
+        "Preference will be given to candidates that do not require visa sponsorship.",
+        "HRW cannot sponsor work authorization in the following locations: Nairobi, Beirut.",
+        "For all other countries, you need work authorization, we cannot sponsor visas.",
+        "Where BeOne is not the IVDR sponsor, support the partner.",
+        "The example said: 5 days in office, unable to provide visas, etc.",
+        "Visa sponsorship details were not provided.",
+    ],
+)
+def test_a_partial_or_unrelated_no_keeps_the_source_label(text):
+    marked = job(text).model_copy(
+        update={"restrictions": {"visaSponsorship": "listed by Arbeitnow"}}
+    )
+    assert not refuses_sponsorship(text)
+    assert sponsorship_evidence(marked)
+
+
+def test_a_curly_apostrophe_refusal_is_not_read_as_a_relocation_offer():
+    assert relocation_offer("We don\u2019t offer relocation support for this role.") is None
 
 
 def test_arbeitnow_marks_sponsored_jobs_and_adds_those_the_feed_missed():

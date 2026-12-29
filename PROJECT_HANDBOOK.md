@@ -114,7 +114,7 @@ Experience parsing distinguishes mandatory minima/maxima, optional/bonus section
 
 **Module 2 experience reader (2026-12-08, commit `946f7db`, `pakistan-0-3-v3.17`).** `screening.experience` skips lines that `yearlines.states_candidate_requirement` shows are company history, a biography, a benefit schedule or marketing, and ages. A line opening with the years ("5+ years managing ...") counts without a context word. A bracketed aside such as "(preferred framework: React)" no longer makes the years optional; a bare "(preferred)" does. The judge checker uses the same `yearlines.py`.
 
-Arbeitnow's sponsorship list (`visa_sponsorship = true`, 2026-12-08, commit `946f7db`) marks jobs with `restrictions.visaSponsorship`, which counts as a sponsorship offer unless the posting text refuses (`screening.sponsorship_evidence`).
+Arbeitnow's sponsorship list (`visa_sponsorship = true`, 2026-12-08, commit `946f7db`) marks jobs with `restrictions.visaSponsorship`, which counts as a sponsorship offer unless the posting text refuses (`screening.sponsorship_evidence`). `screening.refuses_sponsorship` (v3.21, 2026-12-30) reads the text sentence by sentence for the many wordings of a refusal, with either apostrophe; a no that covers only some roles, places or people ("every role", "the following locations", "guarantee") does not count.
 
 ## Module 3A and 3B.1 — CV Matching
 

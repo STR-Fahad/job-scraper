@@ -12,7 +12,7 @@ from .models import Job
 from .screening import CATEGORIES as CATEGORIES
 from .screening import classify
 
-VERSION = "pakistan-0-3-v3.20"  # v3.20: misread rejections fixed; "We hire globally"
+VERSION = "pakistan-0-3-v3.21"  # v3.21: more ways a posting refuses to sponsor a visa
 
 DIMENSIONS = ("category", "experience", "geography", "restrictions", "workplace")
 

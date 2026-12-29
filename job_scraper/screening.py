@@ -284,17 +284,57 @@ NO_RELOCATION_OFFER = re.compile(
     r"|\brelocation[\w ]{0,30}[:?]\s*\**\s*(?:no|none|not)\b",
     re.I,
 )
+# The many other ways a posting says no to sponsorship, read one sentence at a time.
+SPONSORSHIP_REFUSED = re.compile(
+    r"\b(?:unable|not able|not be able|not being able) to (?:\w+ ){0,5}?sponsor"
+    r"|\bunable to (?:provide|support|offer) (?:\w+ )?visas?\b"
+    r"|\b(?:cannot|can't|won't|(?:can|do|does|will|are|is)(?: not|n't)) (?:\w+ ){0,4}?sponsor"
+    r"|\bsponsorship (?:\w+ ){0,5}?(?:is|are) (?:currently )?not (?:currently )?"
+    r"(?:available|offered|provided|possible|supported)"
+    r"|\b(?<!with or )without (?:\w+[ -]){0,6}?sponsor",
+    re.I,
+)
+# A refusal that covers only some roles, places or people, a preference, or another kind of sponsor.
+SPONSORSHIP_PARTLY_REFUSED = re.compile(
+    r"\bevery (?:role|candidate|position)|\bguarantee|\bprefer|\bif you\b|\bfollowing\b"
+    r"|\bother (?:countries|locations)|\bcitizenship from\b|\bthese criteria\b|\bexecutive\b"
+    r"|\betc\b|\bU\.?S\.?-based roles",
+    re.I,
+)
+# Sponsoring a worker, not a sponsor of a project, a trial or an event.
+SPONSORSHIP_WORD = re.compile(
+    r"sponsorship|sponsored|visa|spons.*\b(?:roles?|positions?|applicants?|candidates?|work|licen[cs]e)"
+    r"|(?:roles?|positions?|applicants?|candidates?|\bwork|licen[cs]ed)\b.*spons",
+    re.I,
+)
+SENTENCE_END = re.compile(r"[.!?;]+(?=\s|$)|\n")
 NEGATION = re.compile(
     r"\b(?:no|not|unable|cannot|can't|won't|don't|doesn't|isn't|unfortunately)\b", re.I
 )
 
 
+def _plain(text: str) -> str:
+    return (text or "").replace("\u2019", "'")  # postings write "can't" with either apostrophe
+
+
+def refuses_sponsorship(text: str) -> bool:
+    """The posting's own words say it does not sponsor visas or help with the move."""
+    text = _plain(text)
+    if NO_RELOCATION_OFFER.search(text):
+        return True
+    return any(
+        SPONSORSHIP_REFUSED.search(sentence) and not SPONSORSHIP_PARTLY_REFUSED.search(sentence)
+        for sentence in SENTENCE_END.split(text)
+        if SPONSORSHIP_WORD.search(sentence)
+    )
+
+
 def relocation_offer(text: str) -> str | None:
     """The clause that offers visa sponsorship or relocation help, or None (also on any refusal)."""
-    if not text or NO_RELOCATION_OFFER.search(text):
+    if not text or refuses_sponsorship(text):
         return None
     for clause in clauses(text):
-        if RELOCATION_OFFER.search(clause) and not NEGATION.search(clause):
+        if RELOCATION_OFFER.search(clause) and not NEGATION.search(_plain(clause)):
             return clause[:300]
     return None
 
@@ -307,7 +347,7 @@ def sponsorship_evidence(job) -> Evidence | None:
     if offer:
         return Evidence(field="description", quote=offer, rule="relocation_offered")
     mark = job.restrictions.get("visaSponsorship")
-    if mark and not NO_RELOCATION_OFFER.search(job.description or ""):
+    if mark and not refuses_sponsorship(job.description):
         return Evidence(
             field="restrictions.visaSponsorship", quote=str(mark), rule="relocation_offered"
         )
