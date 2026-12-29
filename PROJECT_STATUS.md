@@ -2,6 +2,15 @@
 
 **Observed 2026-11-01 (Asia/Karachi); updated through Module 4 on 2026-11-04.** Recheck before acting; this is a snapshot, not a permanent count. See `PROJECT_HANDBOOK.md` for the architecture and rules.
 
+## 2026-12-30 — Newest jobs first on the main page
+
+| Item | Detail |
+|---|---|
+| Change | Eligible, To review, Unverified, Too senior and Ineligible list the newest jobs first, by the Pakistan day a job was first found; within a day the highest fit score comes first. Each card shows "found YYYY-MM-DD". Applied keeps its own order (newest application first). Before, only the fit score decided. |
+| Commit | Tag `newest-jobs-first`. |
+| Tests | Full suite run in parts, Ruff, `pip check` and `git diff --check` clean; a new test covers both tabs, the day boundary and jobs without a date. |
+| Limit | The day is when the tool found the job, not when the employer posted it. |
+
 ## 2026-12-28 — The nightly run collects all 18 enabled sources
 
 | Item | Detail |

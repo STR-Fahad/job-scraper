@@ -751,6 +751,27 @@ def test_a_good_fit_pick_still_lifts_a_senior_titled_job_out_of_the_senior_tab()
     assert result["counts"]["ELIGIBLE"] == 1 and result["counts"]["TOO_SENIOR"] == 0
 
 
+def test_newest_jobs_come_first_and_the_best_fit_first_within_a_day():
+    from job_scraper.dashboard import focus
+
+    found = {
+        1: ("2026-12-28T21:40:00+00:00", 90),  # 29 Dec in Pakistan
+        2: ("2026-12-29T21:35:00+00:00", 40),  # 30 Dec
+        3: ("2026-12-29T22:10:00+00:00", 70),  # 30 Dec, found later the same night
+        4: (None, 99),  # no date: last
+        5: ("2026-12-29T18:00:00+00:00", 95),  # still 29 Dec in Pakistan
+    }
+    for tab, code in (("ELIGIBLE", "suitable_fit"), ("REVIEW", focus.REVIEW_CODE)):
+        rows = [
+            {**_row(i, "Engineer", "ELIGIBLE"), "final_code": code, "first_seen": at, "score": n}
+            for i, (at, n) in found.items()
+        ]
+        result = focus.build(_fake_snapshot(rows), {}, {"d": tab}, {})
+        assert [r["job_id"] for r in result["items"]] == [3, 2, 5, 1, 4]
+        page = focus.focus_page(result, "token")
+        assert page.count("found 2026-12-30") == 2 and page.count("found 2026-12-29") == 2
+
+
 def test_unjudged_senior_titled_jobs_are_reported_as_set_aside_not_as_waiting():
     from job_scraper.dashboard import focus
 
