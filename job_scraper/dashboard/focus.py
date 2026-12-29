@@ -10,7 +10,7 @@ nothing here applies for you. Pakistan hiring stays the separate Module 2 status
 """
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .. import feedback
@@ -50,6 +50,18 @@ NEXT_STAGE = {"APPLIED": "SCREENING", "SCREENING": "INTERVIEW", "INTERVIEW": "OF
 
 
 STALE_COLLECTION_DAYS = 7
+PAKISTAN = timezone(timedelta(hours=5))  # no daylight saving; the nightly run is one local day
+
+
+def found_on(row) -> str:
+    """The Pakistan day the tool first saw a job (postings often have no date), or ""."""
+    try:
+        when = datetime.fromisoformat(row.get("first_seen") or "")
+    except ValueError:
+        return ""
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return when.astimezone(PAKISTAN).date().isoformat()
 
 
 def _days_ago(stamp, now):
@@ -241,7 +253,9 @@ def build(snapshot, applications: dict[int, dict], raw: dict, fit: dict | None =
         )
     else:
         pool = [r for r in open_jobs if tab_of(r) == p["d"]]
+        # Newest day first (user decision, 2026-12-30); the best fit first within a day.
         pool.sort(key=lambda r: (-(r.get("score") or 0), r["job_id"]))
+        pool.sort(key=found_on, reverse=True)
     needle = p["q"].casefold()
     pool = [
         r
@@ -502,6 +516,7 @@ def _card(item, csrf, next_path, view) -> str:
         f'<article class="job {status}"><details><summary>'
         f'<div class="main"><div class="title">{e(item["title"])}</div>'
         f'<div class="meta">{e(item["company"])} · {e(sources)} · #{item["job_id"]}'
+        f"{e(' · found ' + found_on(item)) if found_on(item) else ''}"
         f"{e(' · also on ' + also_names) if also_names else ''}</div>{tag}</div>"
         f'{score}</summary><div class="detail">{body}</div></details>'
         f"{_action(item, csrf, next_path, view)}</article>"
